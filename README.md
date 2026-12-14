@@ -225,7 +225,7 @@ Contact: TODO
 
 ## License
 
-TODO: choose a licence. MIT is a simple choice that lets others reuse the code with credit.
+[MIT](LICENSE): anyone may use, change and share the code, as long as the copyright notice is kept.
 
 Third-party:
 - three.js r160, © 2010–2023 three.js authors, MIT licence, bundled; the full text is in `THIRD-PARTY-LICENSES.txt`.
