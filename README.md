@@ -1,25 +1,23 @@
-# STOE · Sound Through Our Eyes（声场舞台）
+**Can you follow the beat with the sound off?**
 
-**Sound Through Our Eyes lets deaf and hard-of-hearing audiences see music in a browser. Drum hits send ripples across a simulated membrane, strings vibrate with each note, and a ribbon of light traces the vocal melody.**
+Sound Through Our Eyes is a browser-based music visualiser designed for deaf and hard-of-hearing audiences. A drum hit sends ripples across a simulated membrane. A ribbon of light rises and falls with the singer’s pitch.
 
-[中文说明](README.zh-CN.md)
+[Open the stage](https://qeelinzhao.github.io/sound-through-our-eyes/) · [Watch 30 seconds](https://qeelinzhao.github.io/sound-through-our-eyes/docs/stoe-demo.mp4) · [Download offline](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) · [中文说明](README.zh-CN.md)
 
-**Live demo:** https://QeelinZhao.github.io/sound-through-our-eyes/ (Chrome, Edge or Safari; can be installed to the home screen)
+**Try it first** — Wait for the built-in track to load, then press Play or Space. Watch for new ripples and try tapping along. Open the legend to check which instruments you recognised.
 
-**Offline package:** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) (unzip, open `Start.html`, no internet needed)
+[Visual guide](#what-you-see) · [Features](#features) · [Evidence](#what-is-physics-and-what-is-a-mapping) · [Safety](#safety) · [Run it](#run-it) · [Limitations](#limitations-and-known-issues) · [Roadmap](#roadmap) · [Feedback](#feedback)
 
 | | |
 |---|---|
 | ![Silver scene: the membrane at the climax, with Chladni sand and the trail behind it](docs/scene-silver.jpg) | ![Ink scene: the same physics drawn as ink on paper](docs/scene-ink.jpg) |
 | ![Night Sea scene: the membrane under a moonlit sea](docs/scene-nightsea.jpg) | ![A sound sculpture: one whole song frozen into one object](docs/sculpture.jpg) |
 
----
-
 ## Why
 
-Most music visualisers are made for people who can already hear the music: the picture is a light show on top of the sound. For a deaf or hard-of-hearing person the picture *is* the music, so it has to carry information. Which instruments are playing? Is this a chord or a clash? Did the chorus just come back?
+At a concert, the drummer may be out of sight. A melody can pass from one instrument to another before you know where to look. Could a single view make those changes visible and let each viewer choose which part to follow?
 
-STOE starts from one rule: **every moving pixel must trace back to something in the sound.** Where physics can compute what a vibrating body does, the picture comes from the simulation. Where it can't, the mapping uses a cross-modal correspondence that experiments support, and the evidence level is written down next to it (see [Evidence grades](#what-is-physics-and-what-is-a-mapping)).
+Some movements, such as the vibration of a drumhead, come from a physical simulation. Others, such as placing higher notes higher on screen, are design choices. The [evidence grades](#what-is-physics-and-what-is-a-mapping) explain which mappings have research behind them and which still need testing.
 
 ## What you see
 
@@ -151,7 +149,7 @@ There is no framework and no package manager. The page is plain ES modules plus 
 **From source:**
 
 ```bash
-python3 dev_server.py 8000 .        # then open http://localhost:8000/stoe-stage/
+python3 dev_server.py 8000 .        # open http://localhost:8000/stoe-stage/ and stop with Ctrl+C before building
 python3 build_preview.py            # single-file build
 sh publish.sh                       # rebuild the site at the root and dist/STOE-offline.zip (pip install pillow)
 ```
@@ -162,11 +160,9 @@ sh publish.sh                       # rebuild the site at the root and dist/STOE
 
 ## Limitations and known issues
 
-I'd rather list these than have a reader find them.
-
-- **No user testing yet.** The system is designed for deaf and hard-of-hearing viewers, but it has not yet been tested with them. Every grade-C mapping is unconfirmed until it is.
+- **Evidence gap.** Grade C mappings still need [testing with deaf and hard-of-hearing viewers](#roadmap).
 - **The blueprint is bigger than the build.** The design document describes a live-concert system (mixing-desk multitrack input, a Rust audio engine, WebGPU, score following, haptic seats, AR). What exists today is the browser stage described above. The Ink scene, for example, is not the Navier–Stokes ink simulation the blueprint plans.
-- **Fast stem separation** is median filtering, not a learned model, so the kick drum leaks into the bass stem. The **HTDemucs option** fixes this but needs a browser with WebGPU (recent Chrome or Edge), a one-time 166 MB download, and about 2–3 minutes for a 4-minute song with the page in front; the stage pauses while it runs.
+- **Fast stem separation** is median filtering, not a learned model, so the kick drum leaks into the bass stem. The **HTDemucs option** can reduce this leakage but needs a browser with WebGPU (recent Chrome or Edge), a one-time 166 MB download, and about 2–3 minutes for a 4-minute song with the page in front; the stage pauses while it runs.
 - **Chord detection** uses major and minor triads only. Seventh chords are reduced to triads, and on jazz the key estimate is often wrong; the compass dims when confidence is low.
 - **Live sync** supports built-in tracks only. In the public demo, self-hosted copies and the offline package, playback syncs across tabs in the same browser. These versions do not support cross-device sync.
 - **Haptic beat** is Android only: iPhone browsers have no Vibration API.
@@ -177,7 +173,7 @@ I'd rather list these than have a reader find them.
 
 ## Roadmap
 
-From the design blueprint, in order:
+Testing with deaf and hard-of-hearing viewers has not yet begun. The first study will examine which musical cues viewers can identify.
 
 1. User study with deaf and hard-of-hearing viewers: identify the instrument, the soloist, call and response, consonance; rate emotion (SAM scale). Spectrogram and level meters as the control.
 2. Add a global flash limiter and scan exported videos.
@@ -186,9 +182,9 @@ From the design blueprint, in order:
 5. A real fluid for the Ink scene (Stable Fluids, Stam 1999).
 6. First live performance with a school band.
 
-## User testing
+## Feedback
 
-Not yet done (see [Limitations](#limitations-and-known-issues)).
+Which scene made the beat easiest to follow? Where did you lose track? [Share feedback](https://github.com/QeelinZhao/sound-through-our-eyes/issues/new?template=feedback.md) with the scene, timestamp and what you saw. Issues are public. Leave out personal details or use the email below for private feedback.
 
 ## Creator and contact
 
