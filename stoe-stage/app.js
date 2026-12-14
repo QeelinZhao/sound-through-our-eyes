@@ -981,7 +981,7 @@ function frame(ts) {
   if (st.playing && t >= st.A.duration) { finish(); t = st.t; }
   if (st.view === 'stage' && !st.gpuHold) { stage.update(t, dt, st.playing); stage.render(); drawTimeline(); updateHud(t, ts); updateLyric(t); if (lyrTiming) timingTick(t); if (st.playing) watchSection(t); }
   if (hapt.on && st.playing) haptics(t);
-  else if (ts - lastData > 120) { lastData = ts; dataView.tick(t, st.playing); }
+  if (ts - lastData > 120) { lastData = ts; dataView.tick(t, st.playing); }
 }
 
 // ---------------------------------------------------------------- 现场同步 (sync.js)
@@ -1110,18 +1110,20 @@ async function boot() {
   $('legendBtn').addEventListener('click', () => { const open = $('legend').hidden; $('legend').hidden = !open; $('legendBtn').setAttribute('aria-expanded', String(open)); });
   window.addEventListener('keydown', e => {
     if ((e.target.closest && e.target.closest('input,textarea,select,dialog')) || document.querySelector('dialog[open]')) return;   // nothing fires behind an open dialog
-    if (e.code === 'Space') { e.preventDefault(); st.playing ? pause() : play(); }
+    if (e.code === 'Space') { e.preventDefault(); st.playing ? pause() : play(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;   // the browser's own shortcuts (Ctrl/⌘ + P prints, + F finds …) are left alone
+    if (e.shiftKey && /^Digit[1-9]$/.test(e.code) && st.view === 'stage') { const i = 9 + Number(e.code.slice(5)); if (i < SCENES.length) { e.preventDefault(); setScene(i); } return; }   // ⇧1, ⇧2 … reach the scenes after the tenth
     else if (e.key === 'ArrowRight' && st.A) seek((st.playing ? now() : st.t) + 5);
     else if (e.key === 'ArrowLeft' && st.A) seek((st.playing ? now() : st.t) - 5);
-    else if (/^[0-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && st.view === 'stage') { const i = e.key === '0' ? 9 : Number(e.key) - 1; if (i < SCENES.length) setScene(i); }
+    else if (/^[0-9]$/.test(e.key) && st.view === 'stage') { const i = e.key === '0' ? 9 : Number(e.key) - 1; if (i < SCENES.length) setScene(i); }
     else if ((e.key === '[' || e.key === ']') && st.view === 'stage') setScene((st.scene + (e.key === ']' ? 1 : SCENES.length - 1)) % SCENES.length);
-    else if ((e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey) openLibrary();
+    else if ((e.key === 'l' || e.key === 'L')) openLibrary();
     else if (e.key === '?') $('keysDlg').showModal();
     else if ((e.key === 'f' || e.key === 'F') && st.view === 'stage') stage.followTrajectory(false);
     else if ((e.key === 'h' || e.key === 'H') && st.view === 'stage') setClean(!document.body.classList.contains('clean'));
     else if (e.key === 'P' && e.shiftKey && st.view === 'stage') exporter.poster();
     else if ((e.key === 'v' || e.key === 'V') && st.view === 'stage') toggleVoice();
-    else if ((e.key === 'g' || e.key === 'G') && st.view === 'stage' && !e.metaKey && !e.ctrlKey) toggleLyrics();
+    else if ((e.key === 'g' || e.key === 'G') && st.view === 'stage') toggleLyrics();
     else if ((e.key === 'p' || e.key === 'P') && st.view === 'stage') screenshot();
     else if (e.key === 'Escape' && document.body.classList.contains('clean')) setClean(false);
   });
