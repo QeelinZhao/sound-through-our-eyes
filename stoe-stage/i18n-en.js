@@ -1132,5 +1132,6 @@ export const EN = {
 "还要约": "about",
 "段": " segments",
 "粘贴": "Paste",
-"15 秒高光": "15-second highlight"
+"15 秒高光": "15-second highlight",
+"切换到第 11–13 个场景": "Switch to scene 11–13"
 };
