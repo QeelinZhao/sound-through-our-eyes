@@ -18,6 +18,7 @@ os.makedirs('dist', exist_ok=True)
 with zipfile.ZipFile('dist/STOE-offline.zip', 'w', zipfile.ZIP_DEFLATED) as z:
     z.write('stoe-preview.html', 'Sound-Through-Our-Eyes/Start.html')
     z.write('THIRD-PARTY-LICENSES.txt', 'Sound-Through-Our-Eyes/THIRD-PARTY-LICENSES.txt')
+    z.write('docs/使用说明.txt', 'Sound-Through-Our-Eyes/使用说明.txt')
     if os.path.exists('LICENSE'): z.write('LICENSE', 'Sound-Through-Our-Eyes/LICENSE.txt')
 print('zip', os.path.getsize('dist/STOE-offline.zip'))
 PY
