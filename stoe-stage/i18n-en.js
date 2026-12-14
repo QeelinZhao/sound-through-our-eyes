@@ -299,6 +299,8 @@ export const EN = {
 "停止并分析": "Stop and analyse",
 "纯音乐曲目": "Programs",
 "沿轨迹前行": "Follow the path",
+"项目源码": "Source code",
+"体验反馈": "Give feedback",
 "键盘快捷键": "Keyboard shortcuts",
 "我来当主控": "I'll lead",
 "纯净画面（": "Clean view (",

@@ -1,4 +1,11 @@
-<title>STOE 声场舞台</title>
+<title>Sound Through Our Eyes · 声场舞台 | Interactive 3D Music Visualizer</title>
+<meta name="description" content="Can you follow the beat with the sound off? Explore rhythm and pitch in 13 interactive 3D scenes designed for deaf and hard-of-hearing audiences. 在浏览器中看见节奏和旋律。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Sound Through Our Eyes · 声场舞台">
+<meta property="og:description" content="Can you see the beat? Try 13 music-driven 3D scenes in your browser. 关掉声音，你还能跟上节拍吗？">
+<meta property="og:image" content="https://qeelinzhao.github.io/sound-through-our-eyes/docs/scene-silver.jpg">
+<meta property="og:image:alt" content="Silver ripples and glowing instrument trails on a simulated drumhead">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@300;400;500;700;900&family=Ma+Shan+Zheng&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -438,6 +445,7 @@ body[data-ui="light"] .rec .primary{color:#efece4}
 body[data-ui="dark"] .menu .pop{background:rgba(10,14,18,.9)}
 body[data-ui="light"] .menu .pop{background:rgba(243,240,233,.96)}
 .menu .mi{display:flex;justify-content:space-between;align-items:baseline;gap:12px;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;cursor:pointer;font-size:13px;color:var(--u-fg)}
+.menu .pop:has(#shotBtn){max-height:60dvh;overflow-y:auto;max-width:calc(100vw - 24px)}
 .menu .mi:hover,.menu .mi:focus-visible{background:color-mix(in srgb,var(--u-fg) 10%,transparent)}
 .menu .mi small{font-size:11px;color:var(--u-fg2)}
 .menu .mi[aria-pressed="true"]::before{content:"✓ ";}
@@ -551,6 +559,8 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
           <button class="mi" id="clipBtn" type="button">15 秒高光<small>全曲最强一段 · 竖屏或横屏 MP4</small></button>
           <button class="mi" id="videoBtn" type="button">导出视频<small>整首飞行 + 原曲 MP4</small></button>
           <p class="mnote">全部在本机渲染，不会上传</p>
+          <a class="mi" href="https://github.com/QeelinZhao/sound-through-our-eyes" target="_blank" rel="noopener noreferrer">项目源码<small>GitHub ↗</small></a>
+          <a class="mi" href="https://github.com/QeelinZhao/sound-through-our-eyes/issues/new?template=feedback.md" target="_blank" rel="noopener noreferrer">体验反馈<small>GitHub Issues ↗</small></a>
         </div></details>
         <button class="tbtn" id="cleanBtn" type="button" title="只留画面（H）">纯净画面</button>
       </div>

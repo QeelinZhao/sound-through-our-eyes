@@ -1064,6 +1064,18 @@ async function boot() {
   $('shotBtn').addEventListener('click', screenshot);
   LY = new Lyrics(stage);
   exporter = createExporter({ stage, st, $, alertBox, pause, now: () => now(), lyrics: () => (lyr && lyrOn() ? { draw: (g, W, H, t) => LY.draw(g, W, H, t, lyricOpts(W, H, W / 1080, true)) } : null) });
+  // Keep the share menu within the viewport when toolbar controls wrap.
+  const shareMenu = $('shotBtn').closest('details');
+  function fitShareMenu() {
+    if (!shareMenu.open) return;
+    const pop = shareMenu.querySelector('.pop');
+    pop.style.transform = '';
+    const box = pop.getBoundingClientRect();
+    const dx = Math.max(12 - box.left, Math.min(0, document.documentElement.clientWidth - 12 - box.right));
+    pop.style.transform = 'translateX(' + dx + 'px)';
+  }
+  shareMenu.addEventListener('toggle', fitShareMenu);
+  window.addEventListener('resize', fitShareMenu);
   $('posterBtn').addEventListener('click', () => exporter.poster());
   $('sculptBtn').addEventListener('click', () => exporter.sculpturePoster());
   $('cardsBtn').addEventListener('click', () => exporter.postcards());
