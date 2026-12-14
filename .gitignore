@@ -1,0 +1,8 @@
+stoe-preview.html
+stoe-preview-frame.html
+share_pkg/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+stoe-physics/runs/
