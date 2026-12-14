@@ -4,8 +4,8 @@
 
 [中文说明](README.zh-CN.md)
 
-> **Live demo:** https://__USER__.github.io/sound-through-our-eyes/ (Chrome, Edge or Safari; can be installed to the home screen)
-> **Offline package:** [Releases](https://github.com/__USER__/sound-through-our-eyes/releases/latest) (unzip, open `Start.html`, no internet needed)
+> **Live demo:** https://QeelinZhao.github.io/sound-through-our-eyes/ (Chrome, Edge or Safari; can be installed to the home screen)
+> **Offline package:** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) (unzip, open `Start.html`, no internet needed)
 <!-- Video (1–2 min): TODO -->
 
 | | |
@@ -146,7 +146,7 @@ There is no framework and no package manager. The page is plain ES modules plus 
 
 ## Run it
 
-**No install:** download the offline package from [Releases](https://github.com/__USER__/sound-through-our-eyes/releases/latest), unzip it and open `Start.html` in Chrome, Edge or Safari. It needs a browser with WebGL 2 and Web Audio. Fonts load from Google Fonts when online and fall back to system fonts offline.
+**No install:** download the offline package from [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest), unzip it and open `Start.html` in Chrome, Edge or Safari. It needs a browser with WebGL 2 and Web Audio. Fonts load from Google Fonts when online and fall back to system fonts offline.
 
 **From source:**
 

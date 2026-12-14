@@ -4,8 +4,8 @@
 
 [English](README.md)
 
-> **在线演示：** https://__USER__.github.io/sound-through-our-eyes/ （Chrome、Edge 或 Safari；可以添加到主屏幕）
-> **离线包：** [Releases](https://github.com/__USER__/sound-through-our-eyes/releases/latest)（解压后打开 `Start.html`，不需要联网）
+> **在线演示：** https://QeelinZhao.github.io/sound-through-our-eyes/ （Chrome、Edge 或 Safari；可以添加到主屏幕）
+> **离线包：** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest)（解压后打开 `Start.html`，不需要联网）
 <!-- 演示视频（1–2 分钟）：TODO -->
 
 | | |
@@ -146,7 +146,7 @@ flowchart LR
 
 ## 运行
 
-**免安装：** 从 [Releases](https://github.com/__USER__/sound-through-our-eyes/releases/latest) 下载离线包，解压后用 Chrome、Edge 或 Safari 打开 `Start.html`。浏览器需要支持 WebGL 2 和 Web Audio。联网时从 Google Fonts 加载字体，断网时自动用系统字体。
+**免安装：** 从 [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) 下载离线包，解压后用 Chrome、Edge 或 Safari 打开 `Start.html`。浏览器需要支持 WebGL 2 和 Web Audio。联网时从 Google Fonts 加载字体，断网时自动用系统字体。
 
 **从源码运行：**
 
