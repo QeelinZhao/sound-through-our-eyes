@@ -193,9 +193,17 @@ Not yet done (see [Limitations](#limitations-and-known-issues)).
 
 ## Who made this
 
-TODO: your name, your role, and how the project was built. Say plainly which parts you designed and decided yourself (for example the physics model choices, the evidence rules, the scenes) and that the code was written with AI coding assistance (Claude Code). Name anyone else who helped.
+**QeelinZhao**: the project's creator and designer.
 
-Contact: TODO
+The idea, the direction and the decisions in STOE are mine:
+- **Starting point:** a concert visualiser for deaf and hard-of-hearing audiences, where the picture comes from the physics of the sound itself, not decoration. The raw numbers live on their own data page, and every mapping carries its evidence grade.
+- **Design:** the worlds and visual styles of the 13 scenes; the physical body given to each instrument family; the camera language (smooth and dramatic, never shaking); features such as the melody line, lyrics in the picture, the sound sculpture, journeys, live sync and the 15-second highlight.
+- **Standards:** no light pollution or full-screen flashes, no haze or motion blur over the membrane and particles, no clutter; physics is the subject and scenery is only context.
+- **Review:** across more than a hundred versions, I looked at every one and decided what stayed, what was dropped and what was redone.
+
+The code was written with an AI coding assistant, Claude Code (Anthropic): I set the design and the requirements and checked each version; the AI wrote the code to them.
+
+Contact: open an [issue](https://github.com/QeelinZhao/sound-through-our-eyes/issues) in this repository.
 
 ## References
 
