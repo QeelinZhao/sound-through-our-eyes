@@ -225,7 +225,7 @@ TODO：你的名字、你的角色，以及这个项目是怎样做出来的。�
 
 ## 许可
 
-TODO：选一个许可证。MIT 很简单，允许别人在注明出处的前提下复用代码。
+[MIT](LICENSE)：任何人都可以使用、修改和分享这些代码，只要保留版权声明。
 
 第三方：
 - three.js r160，© 2010–2023 three.js authors，MIT 许可，已打包在内；全文见 `THIRD-PARTY-LICENSES.txt`。
