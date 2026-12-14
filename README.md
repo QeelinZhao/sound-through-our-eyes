@@ -1,12 +1,12 @@
 # STOE · Sound Through Our Eyes（声场舞台）
 
-**A browser stage that lets deaf and hard-of-hearing audiences *see* music: every sound drives a simulated drumhead, and what you watch is its real vibration, not a decorative animation.**
+**Sound Through Our Eyes lets deaf and hard-of-hearing audiences see music in a browser. Drum hits send ripples across a simulated membrane, strings vibrate with each note, and a ribbon of light traces the vocal melody.**
 
 [中文说明](README.zh-CN.md)
 
-> **Live demo:** https://QeelinZhao.github.io/sound-through-our-eyes/ (Chrome, Edge or Safari; can be installed to the home screen)
-> **Offline package:** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) (unzip, open `Start.html`, no internet needed)
-<!-- Video (1–2 min): TODO -->
+**Live demo:** https://QeelinZhao.github.io/sound-through-our-eyes/ (Chrome, Edge or Safari; can be installed to the home screen)
+
+**Offline package:** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest) (unzip, open `Start.html`, no internet needed)
 
 | | |
 |---|---|
@@ -54,7 +54,7 @@ On top of that:
 - Chord and key: 24 major/minor templates smoothed by an HMM (Sheh & Ellis 2003) and Krumhansl–Kessler key profiles, shown as a **chord compass** around the membrane's rim that dims when confidence is low.
 - Sensory roughness from spectral peaks on the Plomp–Levelt curve (Sethares 1993 parameters).
 - The singer's melody line, read from the centre of the stereo image by subharmonic summation and a dynamic-programming path.
-- Stem separation, two ways. **Fast:** harmonic/percussive median filtering (Fitzgerald 2010), signal processing rather than a trained model: good enough to drive the bodies, not to listen to. **AI (optional):** the HTDemucs model (Rouard, Massa & Défossez 2023) run on the graphics card with WebGPU; the STFT and its inverse are reimplemented in JavaScript, and the four stems sum back to the mix within 23 dB SNR. The melody line is then read from the clean vocal stem.
+- Stem separation, two ways. **Fast:** harmonic/percussive median filtering (Fitzgerald 2010), signal processing rather than a trained model: good enough to drive the bodies, not to listen to. **High quality (optional):** the HTDemucs model (Rouard, Massa & Défossez 2023) run on the graphics card with WebGPU; the STFT and its inverse are reimplemented in JavaScript, and the four stems sum back to the mix within 23 dB SNR. The melody line is then read from the clean vocal stem.
 
 **Accessibility**
 - **Haptic beat:** the phone vibrates with strong onsets, longer for harder hits (Android only).
@@ -67,7 +67,7 @@ On top of that:
 - Screenshot, 4K poster (32 frames accumulated), a section-by-section long scroll, a "sound sculpture" that freezes the whole song into one object, a 15-second highlight (vertical or horizontal, cut on the beat around the climax), and the whole song as an MP4 with the original audio (H.264 + AAC through WebCodecs, with a small MP4 muxer written for the project). Lyrics can be rendered into both videos.
 
 **Privacy**
-- Imported music is analysed on the device and kept in the browser's own storage (IndexedDB). Nothing is uploaded. The AI split also runs on the device: only the model itself is downloaded (once, from Hugging Face) and cached by the browser.
+- Imported music is analysed on the device and kept in the browser's own storage (IndexedDB). Nothing is uploaded. The HTDemucs option also runs on the device: only the model itself is downloaded (once, from Hugging Face) and cached by the browser.
 
 ## What is physics and what is a mapping
 
@@ -120,7 +120,7 @@ flowchart LR
 | `tracks.js` | Maps each stem to its instrument family and drives that body with the stem's own signal |
 | `sim-worker.js` | Integrates the nonlinear cymbal model in a background worker |
 | `separate.js` | Harmonic/percussive stem separation |
-| `demucs.js` | AI stem separation: HTDemucs through ONNX Runtime Web (WebGPU), with the model cached in the browser |
+| `demucs.js` | Stem separation with HTDemucs through ONNX Runtime Web (WebGPU), with the model cached in the browser |
 | `lyrics.js` | Lyrics: `.lrc` parsing, layout, chorus emphasis and the grains that fly into the melody line |
 | `voice.js` | Lead-vocal pitch line |
 | `scenes.js` | Scene definitions and the mapping table with evidence grades |
@@ -128,7 +128,7 @@ flowchart LR
 | `data.js` | The data page |
 | `export.js` | Posters, long scroll, MP4 export and muxing |
 | `lib.js` | "My library": imported songs and cached analyses in IndexedDB |
-| `sync.js` | Live sync: one device leads, others follow |
+| `sync.js` | Synchronises built-in tracks across tabs in the same browser |
 | `i18n.js`, `i18n-en.js` | Chinese / English |
 | `app.js` | Interface, playback, keyboard shortcuts |
 | `models.json` | Precomputed timpani (52 modes) and cymbal (12 modes, coupling tensors) models, exported by the Python physics core in `stoe-physics/` |
@@ -166,9 +166,9 @@ I'd rather list these than have a reader find them.
 
 - **No user testing yet.** The system is designed for deaf and hard-of-hearing viewers, but it has not yet been tested with them. Every grade-C mapping is unconfirmed until it is.
 - **The blueprint is bigger than the build.** The design document describes a live-concert system (mixing-desk multitrack input, a Rust audio engine, WebGPU, score following, haptic seats, AR). What exists today is the browser stage described above. The Ink scene, for example, is not the Navier–Stokes ink simulation the blueprint plans.
-- **Fast stem separation** is median filtering, not a learned model, so the kick drum leaks into the bass stem. The **AI split** fixes this but needs a browser with WebGPU (recent Chrome or Edge), a one-time 166 MB download, and about 2–3 minutes for a 4-minute song with the page in front; the stage pauses while it runs.
+- **Fast stem separation** is median filtering, not a learned model, so the kick drum leaks into the bass stem. The **HTDemucs option** fixes this but needs a browser with WebGPU (recent Chrome or Edge), a one-time 166 MB download, and about 2–3 minutes for a 4-minute song with the page in front; the stage pauses while it runs.
 - **Chord detection** uses major and minor triads only. Seventh chords are reduced to triads, and on jazz the key estimate is often wrong; the compass dims when confidence is low.
-- **Live sync** works across devices only when the page runs inside claude.ai for signed-in viewers. Self-hosted or offline, it reaches other tabs of the same browser only. Only the built-in pieces can be followed.
+- **Live sync** supports built-in tracks only. In the public demo, self-hosted copies and the offline package, playback syncs across tabs in the same browser. These versions do not support cross-device sync.
 - **Haptic beat** is Android only: iPhone browsers have no Vibration API.
 - **Photosensitivity safety** is handled effect by effect, without a global measured limiter or a formal scan (see [Safety](#safety)).
 - **Long recordings:** chorus detection has no length cap; a 30-minute import used about 300 MB in a test.
@@ -189,21 +189,12 @@ From the design blueprint, in order:
 ## User testing
 
 Not yet done (see [Limitations](#limitations-and-known-issues)).
-<!-- TODO: who tested it, how many people, what they were asked to do, and what changed as a result. Please don't fill this in until a test has happened. -->
 
-## Who made this
+## Creator and contact
 
-**QeelinZhao**: the project's creator and designer.
+**Qeelin ZHAO** ([QeelinZhao](https://github.com/QeelinZhao)) created the project and designed its visuals and interactions.
 
-The idea, the direction and the decisions in STOE are mine:
-- **Starting point:** a concert visualiser for deaf and hard-of-hearing audiences, where the picture comes from the physics of the sound itself, not decoration. The raw numbers live on their own data page, and every mapping carries its evidence grade.
-- **Design:** the worlds and visual styles of the 13 scenes; the physical body given to each instrument family; the camera language (smooth and dramatic, never shaking); features such as the melody line, lyrics in the picture, the sound sculpture, journeys, live sync and the 15-second highlight.
-- **Standards:** no light pollution or full-screen flashes, no haze or motion blur over the membrane and particles, no clutter; physics is the subject and scenery is only context.
-- **Review:** across more than a hundred versions, I looked at every one and decided what stayed, what was dropped and what was redone.
-
-The code was written with an AI coding assistant, Claude Code (Anthropic): I set the design and the requirements and checked each version; the AI wrote the code to them.
-
-Contact: open an [issue](https://github.com/QeelinZhao/sound-through-our-eyes/issues) in this repository.
+Email: [zhao174010@gapps.uwcsea.edu.sg](mailto:zhao174010@gapps.uwcsea.edu.sg)
 
 ## References
 
@@ -237,5 +228,5 @@ Contact: open an [issue](https://github.com/QeelinZhao/sound-through-our-eyes/is
 
 Third-party:
 - three.js r160, © 2010–2023 three.js authors, MIT licence, bundled; the full text is in `THIRD-PARTY-LICENSES.txt`.
-- HTDemucs weights by Meta (MIT), ONNX export [Ghilda/htdemucs-onnx](https://huggingface.co/Ghilda/htdemucs-onnx) (MIT), and [ONNX Runtime Web](https://onnxruntime.ai) (MIT): loaded at run time only when the AI split is used, not included here.
+- HTDemucs weights by Meta (MIT), ONNX export [Ghilda/htdemucs-onnx](https://huggingface.co/Ghilda/htdemucs-onnx) (MIT), and [ONNX Runtime Web](https://onnxruntime.ai) (MIT): loaded at run time only when the HTDemucs option is used, not included here.
 - Fonts: Noto Serif SC, Noto Sans SC, Ma Shan Zheng and JetBrains Mono from Google Fonts (SIL Open Font License), loaded at run time.

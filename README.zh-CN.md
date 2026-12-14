@@ -1,12 +1,12 @@
 # STOE · 声场舞台（Sound Through Our Eyes）
 
-**一个在浏览器里运行的舞台，让听障观众“看见”音乐：每一个声音都在驱动一张模拟的鼓膜，你看到的是它真实的振动，而不是装饰性的动画。**
+**声场舞台让听障观众在浏览器里看见音乐。鼓点在模拟膜面上激起波纹，琴弦随音符振动，空中的光带勾勒出人声旋律。**
 
 [English](README.md)
 
-> **在线演示：** https://QeelinZhao.github.io/sound-through-our-eyes/ （Chrome、Edge 或 Safari；可以添加到主屏幕）
-> **离线包：** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest)（解压后打开 `Start.html`，不需要联网）
-<!-- 演示视频（1–2 分钟）：TODO -->
+**在线演示：** https://QeelinZhao.github.io/sound-through-our-eyes/ （Chrome、Edge 或 Safari；可以添加到主屏幕）
+
+**离线包：** [Releases](https://github.com/QeelinZhao/sound-through-our-eyes/releases/latest)（解压后打开 `Start.html`，不需要联网）
 
 | | |
 |---|---|
@@ -54,7 +54,7 @@ STOE 从一条规则出发：**每一个在动的像素，都必须能追溯到�
 - 和弦与调性：24 个大小三和弦模板，用隐马尔可夫模型平滑（Sheh & Ellis 2003），调性用 Krumhansl–Kessler 音级轮廓；显示为膜缘外的 **和弦罗盘**，置信度低时自动变暗。
 - 感官粗糙度：频谱峰值按 Plomp–Levelt 曲线计算（Sethares 1993 参数）。
 - 人声之线：从立体声中央读出歌手旋律，用次谐波求和加动态规划路径。
-- 分轨有两种。**快速：** 谐波/打击乐中值滤波（Fitzgerald 2010），是信号处理，不是训练出来的模型：足以驱动乐器本体，不适合单独听。**AI（可选）：** 用 WebGPU 在显卡上运行 HTDemucs 模型（Rouard、Massa 与 Défossez 2023）；STFT 和逆变换用 JavaScript 重新实现，四条分轨加回去与原曲的信噪比为 23 dB。之后人声之线从干净的人声分轨里读出。
+- 分轨有两种。**快速：** 谐波/打击乐中值滤波（Fitzgerald 2010），是信号处理，不是训练出来的模型：足以驱动乐器本体，不适合单独听。**高质量分轨（可选）：** 用 WebGPU 在显卡上运行 HTDemucs 模型（Rouard、Massa 与 Défossez 2023）；STFT 和逆变换用 JavaScript 重新实现，四条分轨加回去与原曲的信噪比为 23 dB。之后人声之线从干净的人声分轨里读出。
 
 **无障碍**
 - **触感节拍：** 手机随强起音振动，击打越重振得越长（仅安卓）。
@@ -67,7 +67,7 @@ STOE 从一条规则出发：**每一个在动的像素，都必须能追溯到�
 - 截图、4K 海报（32 帧叠加）、段落长卷、把整首歌凝成一件物体的“声场雕塑”、15 秒高光（竖屏或横屏，围绕高潮、卡在拍子上），以及整首歌连原曲的 MP4（通过 WebCodecs 编码 H.264 + AAC，MP4 封装器是项目自己写的）。两种视频都可以把歌词一起渲染进去。
 
 **隐私**
-- 导入的音乐在本机分析，存在浏览器自己的存储（IndexedDB）里，不会上传。AI 分轨也在本机运行：只有模型本身会从 Hugging Face 下载一次，存在浏览器里。
+- 导入的音乐在本机分析，存在浏览器自己的存储（IndexedDB）里，不会上传。高质量分轨也在本机运行：只有模型本身会从 Hugging Face 下载一次，存在浏览器里。
 
 ## 哪些是物理，哪些是映射
 
@@ -120,7 +120,7 @@ flowchart LR
 | `tracks.js` | 把每条分轨归到它的乐器族，用分轨自己的信号驱动对应本体 |
 | `sim-worker.js` | 在后台线程里积分非线性镲片模型 |
 | `separate.js` | 谐波/打击乐分轨 |
-| `demucs.js` | AI 分轨：用 ONNX Runtime Web（WebGPU）运行 HTDemucs，模型缓存在浏览器里 |
+| `demucs.js` | 高质量分轨：用 ONNX Runtime Web（WebGPU）运行 HTDemucs，模型缓存在浏览器里 |
 | `lyrics.js` | 歌词：解析 `.lrc`、排版、副歌放大，以及飞进人声之线的细光 |
 | `voice.js` | 主唱音高线 |
 | `scenes.js` | 场景定义和带证据等级的映射表 |
@@ -128,7 +128,7 @@ flowchart LR
 | `data.js` | 数值页 |
 | `export.js` | 海报、长卷、MP4 导出与封装 |
 | `lib.js` | “我的曲库”：导入的歌和分析缓存，存在 IndexedDB |
-| `sync.js` | 现场同步：一台设备领播，其他设备跟随 |
+| `sync.js` | 在同一浏览器的标签页之间同步内置曲目 |
 | `i18n.js`、`i18n-en.js` | 中文 / 英文 |
 | `app.js` | 界面、播放、键盘快捷键 |
 | `models.json` | 预先算好的定音鼓（52 个模态）和镲片（12 个模态及耦合张量）模型，由 `stoe-physics/` 里的 Python 物理核心导出 |
@@ -166,9 +166,9 @@ sh publish.sh                       # 重新生成根目录的网站和 dist/STO
 
 - **还没有做用户测试。** 这个系统是为听障观众设计的，但还没有请听障观众测试过。所有 C 级映射在测试之前都没有得到证实。
 - **蓝图比现在的实现大。** 设计文档描述的是一套现场音乐会系统（调音台多轨输入、Rust 音频引擎、WebGPU、乐谱跟随、触觉座椅、AR）。现在已经有的是上面描述的浏览器舞台。比如水墨场景，还不是蓝图计划中的 Navier–Stokes 流体墨。
-- **快速分轨** 用的是中值滤波，不是训练出来的模型，所以底鼓会漏进贝斯分轨。**AI 分轨** 解决了这个问题，但需要支持 WebGPU 的浏览器（新版 Chrome 或 Edge）、第一次下载 166 MB，而且页面在前台时，一首 4 分钟的歌约需 2–3 分钟；分轨期间舞台暂停绘制。
+- **快速分轨** 用的是中值滤波，不是训练出来的模型，所以底鼓会漏进贝斯分轨。**高质量分轨** 解决了这个问题，但需要支持 WebGPU 的浏览器（新版 Chrome 或 Edge）、第一次下载 166 MB，而且页面在前台时，一首 4 分钟的歌约需 2–3 分钟；分轨期间舞台暂停绘制。
 - **和弦识别** 只用大小三和弦。七和弦会被归成三和弦，爵士乐的调性估计常常不对；置信度低时罗盘会变暗。
-- **现场同步** 只有在 claude.ai 里打开、且观众已登录时才能跨设备。自己部署或离线时，只能同步同一个浏览器的其他标签页。只有内置曲目可以跟随。
+- **现场同步** 仅支持内置曲目。在线演示、自行部署的版本和离线版都只能在同一浏览器的标签页之间同步，无法跨设备使用。
 - **触感节拍** 只支持安卓：iPhone 的浏览器没有振动接口。
 - **光敏安全** 是逐个效果处理的，没有全局实测限制器，也没有正式扫描（见[安全](#安全)）。
 - **长录音：** 副歌检测没有长度上限；测试中一段 30 分钟的导入用了约 300 MB 内存。
@@ -189,21 +189,12 @@ sh publish.sh                       # 重新生成根目录的网站和 dist/STO
 ## 用户测试
 
 还没有进行（见[局限与已知问题](#局限与已知问题)）。
-<!-- TODO：谁测试过、多少人、请他们做了什么、之后改了什么。还没有做测试之前请不要填写这一节。 -->
 
-## 作者
+## 作者与联系
 
-**QeelinZhao**：项目的发起人和设计者。
+**Qeelin ZHAO**（[QeelinZhao](https://github.com/QeelinZhao)）负责项目构思、交互设计和视觉设计。
 
-STOE 的想法、方向和取舍都来自我：
-- **出发点：** 给听障观众做音乐会可视化，画面必须来自声音本身的物理，而不是装饰。原始数值单独放在「数值」页，证据等级写在每一项映射旁边。
-- **设计：** 13 个场景的世界观和画面风格；乐队每个乐器族对应的本体；镜头语言（平滑、有冲击力、不抖动）；人声之线、歌词融入画面、声场雕塑、旅程模式、现场同步、15 秒高光等功能。
-- **标准和规则：** 不要光污染和整屏闪烁，不要雾化或运动模糊遮住膜面和粒子，不要画面拥挤；物理是主角，布景只是背景。
-- **评审：** 一百多个版本里，每一版都由我看过画面，决定保留、推翻或重做。
-
-代码是我借助 AI 编程助手 Claude Code（Anthropic）写成的：我提出设计和要求，并检查每一版的效果，代码由 AI 按要求编写。
-
-联系方式：在本仓库提 [Issue](https://github.com/QeelinZhao/sound-through-our-eyes/issues)。
+邮箱：[zhao174010@gapps.uwcsea.edu.sg](mailto:zhao174010@gapps.uwcsea.edu.sg)
 
 ## 参考文献
 
@@ -237,5 +228,5 @@ STOE 的想法、方向和取舍都来自我：
 
 第三方：
 - three.js r160，© 2010–2023 three.js authors，MIT 许可，已打包在内；全文见 `THIRD-PARTY-LICENSES.txt`。
-- HTDemucs 模型权重（Meta，MIT）、ONNX 版本 [Ghilda/htdemucs-onnx](https://huggingface.co/Ghilda/htdemucs-onnx)（MIT）和 [ONNX Runtime Web](https://onnxruntime.ai)（MIT）：只在使用 AI 分轨时运行时加载，不包含在仓库里。
+- HTDemucs 模型权重（Meta，MIT）、ONNX 版本 [Ghilda/htdemucs-onnx](https://huggingface.co/Ghilda/htdemucs-onnx)（MIT）和 [ONNX Runtime Web](https://onnxruntime.ai)（MIT）：只在使用 高质量分轨时运行时加载，不包含在仓库里。
 - 字体：Noto Serif SC、Noto Sans SC、Ma Shan Zheng、JetBrains Mono，来自 Google Fonts（SIL 开源字体许可），运行时加载。
