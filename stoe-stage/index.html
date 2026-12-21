@@ -470,6 +470,72 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
 .xpnote{width:100%;margin:4px 0 0;font-size:12px;color:var(--u-fg2)}
 .xpchk{display:flex;align-items:baseline;gap:8px;width:100%;margin:6px 0 0;font-size:13px;cursor:pointer}.xpchk small{font-size:11px;color:var(--u-fg2)}
 .xpscroll{width:100%;max-height:56vh;overflow:auto;border-radius:8px;outline:1px solid var(--u-line)}.xpscroll img{display:block;width:100%;height:auto}
+#studio{margin:auto;padding:0;width:min(1120px,96vw);height:min(860px,94dvh);max-height:96dvh;max-width:96vw;background:#090f18;color:#e7eef6;border:1px solid #52606e;border-radius:20px;overflow:auto;color-scheme:dark}
+#studio[open]{display:grid;grid-template-rows:auto minmax(125px,1fr) auto;box-shadow:0 20px 90px #0007}
+#studio::backdrop{background:#030810de}
+#studio header,#studio footer{padding:16px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#studio header{border-bottom:1px solid #ffffff19}
+#studio h2{font-size:18px;color:inherit;margin:0;letter-spacing:.06em}
+#studioSong{color:#adc0d5;flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#studio button{font:inherit;font-size:14px;min-height:40px;background:#172231;color:#eff6ff;border:1px solid #ffffff22;padding:7px 14px;border-radius:24px;cursor:pointer}
+#studio button:hover{background:#304155}
+#studio button:focus-visible,#studio input:focus-visible{outline:3px solid #ffc680;outline-offset:2px}
+#studio #studioPlay{background:#ffd09b;color:#21180f;font-weight:600}
+#studioView{min-height:0;position:relative;background:radial-gradient(ellipse at 50% 35%,#1d3042,#080c13 75%);overflow:hidden}
+#studioView.paper{background:radial-gradient(ellipse,#fffdf6,#d9d2c2)}
+#studioView canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+#studioView canvas:active{cursor:grabbing}
+#studio footer{border-top:1px solid #ffffff19}
+#studio footer label{flex-basis:100%;display:flex;gap:16px;align-items:center;font:14px ui-monospace,monospace;color:#ffd09b}
+#studio input{flex:1;min-width:0;height:26px;accent-color:#ffd09b;cursor:pointer}
+#studioHint{flex:1;font-size:13px;color:#acbfd1;line-height:1.5}
+@media(max-width:610px),(max-height:510px){#studio header,#studio footer{padding:8px 12px;gap:8px}#studioHint{flex-basis:100%}#studio button{padding:6px 11px}#studioPlay{margin-left:auto}#studio h2{font-size:16px}}
+#visual168{position:fixed;inset:clamp(16px,8vh,96px) 18px auto auto;margin:0;box-sizing:border-box;width:min(336px,94vw);max-height:74dvh;overflow:auto;padding:19px 20px 16px;border:1px solid #c3e6f438;border-radius:19px;background:#0a121cee;color:#ecf4fc;box-shadow:0 16px 60px #0005;backdrop-filter:blur(18px);z-index:200;font:13px/1.5 system-ui}
+#visual168 header,#visual168 footer,.edit168,.aud168{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#visual168 strong{font-size:16px;letter-spacing:.07em}
+#visual168 h4{font-size:11px;letter-spacing:.14em;color:#91d7cf;margin:16px 0 4px}
+#visual168 label{display:grid;grid-template-columns:6em 1fr 40px;align-items:center;gap:8px;min-height:34px}
+#visual168 output{text-align:right;font:12px ui-monospace,monospace;color:#c2d7e7}
+#visual168 input{width:100%;min-width:0;accent-color:#93ded3;cursor:pointer}
+#visual168 footer{margin-top:14px;padding-top:12px;border-top:1px solid #bbcfe222;color:#a1b7c6;font-size:11px}
+#visual168 button,#return168{background:#172937;color:#e3f8ff;border:1px solid #b6d4e330;padding:6px 12px;border-radius:40px;cursor:pointer}
+#return168{position:fixed;z-index:250;left:50%;top:12%;transform:translateX(-50%);font-size:13px;white-space:nowrap}
+#pgBody .pgcus{display:block;min-width:0}
+#pgBody .pgcus .pgc-act{margin-top:12px;flex-direction:row;flex-wrap:wrap}
+#pgBody .pgcus .pgc-tl{height:131px}
+#pgBody .pgcus .pgc-wave{height:48px}
+.edit168,.aud168{justify-content:flex-start;margin-top:10px}
+.edit168 button,.aud168 button{padding:6px 11px;font-size:12px}
+.aud168 button{font-variant-numeric:tabular-nums}
+.aud168 small,.edit168 output{color:var(--u-fg2);font-size:12px}
+.edit168 output{width:100%;min-height:1.45em}
+@media(max-width:520px){#visual168{right:3vw;top:4vh}#pgBody .pgcus{padding:14px 11px}.edit168 button,.aud168 button{padding:7px 9px}}
+.assign168{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin:12px 0}
+.assign168 label{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--u-line);border-radius:9px;color:var(--u-fg2);font:11px var(--f-mono)}
+.assign168 select{font:13px system-ui;flex:1;min-width:0;cursor:pointer;background:none;border:0;color:var(--u-fg)}
+.assign168 option{color:#172134;background:#fff}
+.pro169{width:100%;min-width:0;font:13px/1.5 system-ui}
+.grid169,.time169{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.time169{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:12px}
+.pro169 label{display:grid;color:var(--u-fg2);gap:5px}
+.pro169 select,.time169 input{box-sizing:border-box;min-width:0;width:100%;color:var(--u-fg);background:color-mix(in srgb,var(--u-fg) 5%,transparent);border:1px solid var(--u-line);border-radius:10px;padding:10px;font:14px system-ui}
+.pro169 option{background:#11202a;color:#eee}
+.pro169 input:disabled{opacity:.6}
+.opts169,#jobs169{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.opts169{margin:16px 0}
+.opts169 label{display:flex;align-items:center;cursor:pointer;color:var(--u-fg)}
+.opts169 label[hidden]{display:none}
+.opts169 small{display:none}
+.opts169 input{accent-color:#64c4ba}
+.spec169{background:linear-gradient(110deg,#5397af23,#44b4aa12);padding:14px;display:flex;gap:16px;border-radius:13px;align-items:center;font-variant-numeric:tabular-nums}
+#shape169{flex-shrink:0;border:1px solid #72bfb8;border-radius:4px;background:linear-gradient(160deg,#63bec322,#63bec355)}
+#hint169{font-size:12px;line-height:1.5;color:var(--u-fg2);display:block;margin-top:10px}
+#detail169{color:var(--u-fg2);margin-top:4px}
+#jobs169 p{width:100%;margin:10px 0 0}
+#jobs169 select{width:auto}
+#xpF{flex-wrap:wrap}#xpF button:disabled{opacity:.48;cursor:default}
+.xpprev{max-width:100%;height:auto}
+@media(max-width:600px){.grid169{grid-template-columns:repeat(2,minmax(0,1fr))}.pro169 select,.time169 input{padding:8px;font-size:13px}dialog.xp{box-sizing:border-box;padding:16px}.spec169{padding:10px;gap:10px}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -540,8 +606,10 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
         <input type="file" id="sepFile" accept="audio/*" class="visually-hidden">
         <input type="file" id="lrcFile" accept=".lrc,text/plain" class="visually-hidden">
         <details class="menu"><summary class="tbtn">视角</summary><div class="pop">
-          <button class="mi" id="followBtn" type="button" aria-pressed="true">沿轨迹前行<small>F</small></button>
+          <button class="mi" id="visualBtn" type="button">高级视觉调节<small>光照 · 粒子</small></button><button class="mi" id="followBtn" type="button" aria-pressed="true">沿轨迹前行<small>F</small></button>
           <button class="mi" id="resetBtn" type="button">复位视角</button>
+          <button class="mi" id="flight172" type="button" aria-pressed="true">电影穿梭<small>喷射俯冲 · 高潮拉升</small></button>
+          <button class="mi" id="direct173" type="button" aria-pressed="false">逐浪长镜<small>蓄势 · 掠盘 · 追光</small></button>
           <button class="mi" id="calmBtn" type="button" aria-pressed="false">稳定观看<small>减少镜头运动</small></button>
           <button class="mi" id="hapticBtn" type="button" aria-pressed="false" hidden>触感节拍<small>手机随鼓点振动 · 安卓</small></button>
           <button class="mi" id="lyrArtBtn" type="button" aria-pressed="true">歌词融入画面<small>副歌放大 · 唱完的字飞进人声之线 · 镜头跟着句子切换</small></button>
@@ -554,10 +622,11 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
         <details class="menu"><summary class="tbtn">分享</summary><div class="pop">
           <button class="mi" id="shotBtn" type="button">截图<small>当前画面 PNG · P</small></button>
           <button class="mi" id="posterBtn" type="button">4K 海报<small>多帧叠加、超采样 · ⇧P</small></button>
+          <button class="mi" id="studioBtn" type="button">雕塑展厅<small>旋转、选点回听 · J</small></button>
           <button class="mi" id="sculptBtn" type="button">声场雕塑<small>全曲凝成一座雕塑 · 4K 竖版</small></button>
           <button class="mi" id="cardsBtn" type="button">段落长卷<small>一首歌拼成一张</small></button>
-          <button class="mi" id="clipBtn" type="button">15 秒高光<small>全曲最强一段 · 竖屏或横屏 MP4</small></button>
-          <button class="mi" id="videoBtn" type="button">导出视频<small>整首飞行 + 原曲 MP4</small></button>
+          <button class="mi" id="clipBtn" type="button">15 秒高光<small>按节拍选段 · 可加雕塑片尾</small></button>
+          <button class="mi" id="videoBtn" type="button">导出视频<small>整曲 · 片段 · 4K MP4</small></button>
           <p class="mnote">全部在本机渲染，不会上传</p>
           <a class="mi" href="https://github.com/QeelinZhao/sound-through-our-eyes" target="_blank" rel="noopener noreferrer">项目源码<small>GitHub ↗</small></a>
           <a class="mi" href="https://github.com/QeelinZhao/sound-through-our-eyes/issues/new?template=feedback.md" target="_blank" rel="noopener noreferrer">体验反馈<small>GitHub Issues ↗</small></a>
@@ -569,6 +638,8 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
   <div class="loading" id="loading"><div class="box"><div style="font-family:var(--f-display);font-size:22px" id="loadTitle">正在生成示例曲</div><div class="bar" role="progressbar" aria-label="载入进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="loadBar"></i></div><div class="step" id="loadStep">合成乐队</div></div></div>
   <canvas class="lyrCv" id="lyrCv" aria-hidden="true"></canvas>
   <div class="drop" id="drop" hidden>松开以载入音乐；一次拖入多条分轨即为乐队多轨；.lrc 歌词会配给正在放的歌（只在本机分析，不会上传）</div>
+  <dialog id="visual168" aria-label="高级视觉调节"><header><strong>高级视觉调节</strong><button id="hide168">收起</button></header><div id="knobs168"></div><footer>喷射与密度作用于新粒子<button id="reset168">恢复默认</button></footer></dialog>
+  <button id="return168" hidden>结束试听 · 返回编辑</button>
   <dialog class="pg" id="progDlg" aria-labelledby="pgTitle">
     <header class="pghead"><div><h2 id="pgTitle">纯音乐曲目</h2><p id="pgSub">选一首曲子，进入它的三维舞台。</p></div><button class="pgx" type="button" id="pgClose" aria-label="关闭">✕</button></header>
     <div class="pgbody" id="pgBody"></div>
@@ -600,6 +671,15 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
         <div class="libActs"><button type="button" class="pgbtn primary" id="lrcSave">用这份歌词</button><button type="button" class="pgbtn" id="lrcAgain">从头再对一次</button><button type="button" class="pgbtn" id="lrcDl">下载 .lrc</button></div></div>
     </div>
   </dialog>
+  <dialog id="studio" aria-labelledby="studioTitle">
+    <header><h2 id="studioTitle">雕塑展厅</h2><span id="studioSong" translate="no"></span><button id="studioExit" autofocus>返回舞台</button></header>
+    <div id="studioView"></div>
+    <footer>
+      <label><output id="studioTime"></output><input type="range" min="0" step="0.01" id="studioAt" aria-label="音乐位置"><span id="studioLength"></span></label>
+      <span id="studioHint">拖动旋转，滚轮或双指缩放。点选曲面或拖动时间轴定位。</span>
+      <button id="studioReset">复位</button><button id="studioSave">保存图片</button><button id="studioPlay">从此处播放</button>
+    </footer>
+  </dialog>
   <dialog class="pg lib keys" id="keysDlg" aria-labelledby="keysTitle">
     <header class="pghead"><div><h2 id="keysTitle">键盘快捷键</h2></div><button class="pgx" type="button" id="keysClose" aria-label="关闭">✕</button></header>
     <div class="pgbody"><dl class="keyList">
@@ -609,6 +689,7 @@ dialog.xp::backdrop{background:rgba(0,0,0,.55)}
       <dt><kbd>⇧</kbd> + <kbd>1</kbd> … <kbd>3</kbd></dt><dd>切换到第 11–13 个场景</dd>
       <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>上一个 / 下一个场景</dd>
       <dt><kbd>F</kbd></dt><dd>沿轨迹前行</dd>
+      <dt><kbd>J</kbd></dt><dd>雕塑展厅</dd>
       <dt><kbd>H</kbd></dt><dd>纯净画面（<kbd>Esc</kbd> 退出）</dd>
       <dt><kbd>V</kbd></dt><dd>人声之线 开 / 关</dd>
       <dt><kbd>G</kbd></dt><dd>歌词 开 / 关（有歌词时）</dd>

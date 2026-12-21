@@ -86,19 +86,21 @@ function trak(tr, id, movieDur, offsets) {
   stbl.push(full('stsc', 0, 0, new W().u32(1).u32(1).u32(1).u32(1).out()), full('stsz', 0, 0, stsz.out()), full('stco', 0, 0, stco.out()));
   const minf = box('minf', v ? full('vmhd', 0, 1, new W().zeros(8).out()) : full('smhd', 0, 0, new W().zeros(4).out()),
     box('dinf', full('dref', 0, 0, new W().u32(1).bytes(full('url ', 0, 1, new Uint8Array(0))).out())), box('stbl', ...stbl));
-  return box('trak', full('tkhd', 0, 3, tkhd.out()), box('mdia', full('mdhd', 0, 0, mdhd), full('hdlr', 0, 0, hdlr), minf));
+  const edit=tr.playLength?box('edts',full('elst',0,0,new W().u32(1).u32(movieDur).u32(tr.lead||0).u16(1).u16(0).out())):new Uint8Array(0);
+  return box('trak', full('tkhd', 0, 3, tkhd.out()), edit, box('mdia', full('mdhd', 0, 0, mdhd), full('hdlr', 0, 0, hdlr), minf));
 }
 export function muxMP4(video, audio) {
   // samples interleaved by time, one sample per chunk
   const order = []; video.data.forEach((d, i) => order.push([video.pts[i] / video.timescale, 0, i])); if (audio) audio.data.forEach((d, i) => order.push([audio.pts[i] / audio.timescale, 1, i]));
   order.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const tracks = audio ? [video, audio] : [video];
-  const durMs = Math.round(1000 * Math.max(...tracks.map(t => t.deltas.reduce((s, x) => s + x, 0) / t.timescale)));
+  const durMs = Math.round(1000 * Math.max(...tracks.map(t => (t.playLength||t.deltas.reduce((s, x) => s + x, 0)) / t.timescale)));
   const build = base => { const offs = tracks.map(t => new Array(t.sizes.length)); let p = base; for (const [, k, i] of order) { offs[k][i] = p; p += tracks[k].sizes[i]; }
     const mvhd = new W().u32(0).u32(0).u32(1000).u32(durMs).u32(0x10000).u16(0x0100).zeros(10); for (const m of MATRIX) mvhd.u32(m); mvhd.zeros(24).u32(tracks.length + 1);
     return box('moov', full('mvhd', 0, 0, mvhd.out()), ...tracks.map((t, k) => trak(t, k + 1, durMs, offs[k]))); };
   const ftyp = box('ftyp', new W().str('isom').u32(0x200).str('isom').str('iso2').str('avc1').str('mp41').out());
   const size = tracks.reduce((s, t) => s + t.sizes.reduce((a, b) => a + b, 0), 0);
+  if(size>4200000000)throw Error("视频过大，请下载已保存的分段。");
   const moov = build(ftyp.length + build(0).length + 8);
   const mdatH = new W().u32(8 + size).str('mdat').out(), parts = [ftyp, moov, mdatH];
   for (const [, k, i] of order) parts.push(tracks[k].data[i]);
@@ -123,7 +125,7 @@ export function createExporter(ctx) {
   async function begin() { ctx.pause(); st.busy = true; cancelled = false; stage.setP3(false); await tick(); }
   function end(restoreT) {
     stage.setFixedSize(null); st.busy = false; stage.setP3(true);
-    if (restoreT != null) { st.t = restoreT; stage.cam.init = false; stage.update(restoreT, 0, false); }
+    if (restoreT != null) { st.t = restoreT; if(stage.gpuLost)return; stage.cam.init = false; stage.update(restoreT, 0, false); }
   }
   // the size of a picture with the window's shape (or a given one), its long side `long` pixels
   function sizeFor(long, aspect) {
@@ -250,28 +252,130 @@ export function createExporter(ctx) {
   }
 
   // ---- video: the whole flight, frame by frame (never dropping a frame), with the original music
-  async function videoSupport() {
-    if (!window.VideoEncoder || !window.VideoFrame) return null;   // (Safari had the video encoder before the audio one: the sound is optional)
-    const sr = st.buffer.sampleRate;
-    for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-      const vc = { codec, width: 1920, height: 1080, bitrate: 8e6, framerate: 30, avc: { format: 'avc' } };
-      try { if ((await VideoEncoder.isConfigSupported(vc)).supported) { const ac = { codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: 2, bitrate: 192000 };
-        let ok = false; try { ok = !!window.AudioEncoder && (await AudioEncoder.isConfigSupported(ac)).supported; } catch {} return { codec, audio: ok }; } } catch {}
-    }
-    return null;
+  const ratios={'16:9':[16,9],'9:16':[9,16],'1:1':[1,1],'4:5':[4,5],'21:9':[7,3]};
+  function raster(ratio,size){
+    if(ratio==='4:5'||ratio==='1:1'){const h=size*9/16;return [h,ratio==='1:1'?h:h*5/4]}
+    const [x,y]=ratios[ratio], scale=Math.floor(size/Math.max(x,y)/2)*2;
+    return [x*scale,y*scale];
   }
-  async function video() {
-    if (!st.A || st.busy) return;
-    const sup = await videoSupport();
-    panel('导出视频', '把整首歌的飞行逐帧渲染成 MP4（H.264 + AAC 原曲），可以直接发朋友圈。逐帧渲染不会掉帧，比实时稍慢，请保持这个页面开着。');
-    if (!sup) { dlg.querySelector('#xpS').textContent = '这个浏览器还不能在本机编码视频。请用最新版的 Chrome、Edge 或 Safari 打开再试。'; button('关闭', false, () => dlg.close()); return; }
-    const B = dlg.querySelector('#xpB'); B.innerHTML = `<div class="xpopt" role="radiogroup" aria-label="画面方向">
-      <label><input type="radio" name="xpo" value="v" checked> 竖屏 1080 × 1920<small>手机全屏、朋友圈</small></label>
-      <label><input type="radio" name="xpo" value="h"> 横屏 1920 × 1080<small>电脑、电视</small></label></div>
-      ${stage.journey ? `<label class="xpchk"><input type="checkbox" id="xpCh" checked> 带章节名<small>每到一个新世界，画面下方浮现它的名字</small></label>` : ''}
-      ${lyrChk()}
-      <p class="xpnote">${fmtT(st.A.duration)} · 30 帧/秒 · 约 ${Math.round(st.A.duration * 8.2 / 8)} MB${sup.audio ? '' : ' · 这个浏览器不能编码 AAC，视频将没有声音'}</p>`;
-    button('开始导出', true, () => { const ch = B.querySelector('#xpCh'); run(B.querySelector('input[name=xpo]:checked').value === 'v', sup, !!(ch && ch.checked), null, lyrPicked(B)); }); button('取消', false, () => dlg.close());
+  const audioConfig=()=>({codec:'mp4a.40.2',sampleRate:st.buffer.sampleRate,numberOfChannels:2,bitrate:192000});
+  async function probe(o){
+    if(!window.VideoEncoder||!window.VideoFrame)throw Error('浏览器未开放本地 H.264 编码，请尝试桌面 Chrome。');
+    const {width,height,framerate,bitrate}=o;
+    if(Math.max(width,height)>stage.maxRenderSize())throw Error('超过显卡画布上限，请降低分辨率。');
+    const blocks=Math.ceil(width/16)*Math.ceil(height/16),rate=blocks*framerate;
+    const level=blocks<=8192&&rate<=245760&&bitrate<=25e6?'28':blocks<=8704&&rate<=522240&&bitrate<=60e6?'2a':blocks<=36864&&rate<=983040?'33':'34';
+    if(blocks>36864||rate>2073600)throw Error('超过本导出器的 H.264 画幅限制。');
+    if(o.audio){
+      const ac=audioConfig();
+      if(!window.AudioEncoder||!window.AudioData||ac.sampleRate>65535||!(await AudioEncoder.isConfigSupported(ac)).supported)
+        throw Error('此设备不支持当前采样率的 AAC，请更换浏览器或取消原声。');
+    }
+    for(const profile of ['6400','4d00','42e0']){
+      const config={codec:'avc1.'+profile+level,width,height,framerate,bitrate,avc:{format:'avc'},latencyMode:'realtime'};
+      try{if((await VideoEncoder.isConfigSupported(config)).supported)return config}catch{}
+    }
+    throw Error('当前编码器不支持这组参数，请降低尺寸、帧率或码率。');
+  }
+  let dbPromise;
+  function cache(){
+    return dbPromise??=new Promise((resolve,reject)=>{
+      const r=indexedDB.open('STOE.video.169',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('jobs');
+      r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+    });
+  }
+  async function dbop(fn,mode='readonly'){
+    const db=await cache();
+    return new Promise((resolve,reject)=>{
+      const t=db.transaction('jobs',mode),request=fn(t.objectStore('jobs'));
+      t.oncomplete=()=>resolve(request?.result);t.onabort=()=>reject(t.error||Error('本机缓存失败'));
+    });
+  }
+  const read=k=>dbop(s=>s.get(k));
+  async function discard(job){
+    await dbop(s=>{s.delete(job.key);for(let i=0;i<job.parts;i++)s.delete(job.uid+':'+i)},'readwrite');
+  }
+  function jobKey(){
+    const b=st.buffer,a=b.getChannelData(0);let h=17;
+    for(let i=0;i<a.length;i+=Math.max(1,Math.floor(a.length/16384)))h=Math.imul(h^Math.round(Math.max(-1,Math.min(1,a[i]))*32767),16777619);
+    return JSON.stringify([st.name,b.sampleRate,b.length,st.A._snd||h,stage.journey?.ch.map(c=>[c.def.id,c.t0])||stage.sceneDef.id,stage.visual,stage.reduceMotion,'camera174',stage.flightEnabled,stage.direct173,st.program,getLang(),ctx.lyricKey?.()]);
+  }
+  const video=()=>studio(false),highlight=()=>studio(true);
+  async function studio(short){
+    if(!st.A||st.busy||!st.buffer||st.live)return alertBox('请先加载一首可回放的音乐。');
+    const T=st.A.duration,H=highlightWindow(),key=jobKey();
+    panel('视频导出','本机逐帧渲染 · MP4　/　H.264　+　AAC');
+    const B=$('xpB'),q=id=>B.querySelector('#'+id);
+    const select=(id,name,options,idx=0)=>'<label>'+name+'<select id="'+id+'">'+options.map(([v,l],i)=>'<option value="'+v+'" '+(i===idx?'selected':'')+'>'+l+'</option>').join('')+'</select></label>';
+    B.innerHTML='<div class="pro169">'+
+      '<div class="grid169">'+select('range169','导出范围',[['all','整首音乐'],['hit','15 秒高光'],['cut','自选区间']],short?1:0)+
+      select('ratio169','画面比例',Object.keys(ratios).map(x=>[x,x+'　'+({'16:9':'横屏','9:16':'竖屏','1:1':'方形','4:5':'人像','21:9':'宽银幕'})[x]]),short?1:0)+
+      select('size169','分辨率档位',[[1920,'1080p'],[2560,'2K · 1440p'],[3840,'4K · UHD']])+
+      select('fps169','帧率',[24,30,60].map(v=>[v,v+' fps']),1)+
+      select('rate169','目标码率',[[0,'自动匹配'],...[8,16,24,40,60,80,120].map(v=>[v,v+' Mbps'])])+
+      select('ss169','单帧采样',[[1,'标准'],[2,'2 次 · 精细'],[4,'4 次 · 超采样'],[8,'8 次 · 典藏']])+
+      '</div><div class="time169"><label>起点（秒）<input id="from169" type="number" min="0" step=".001"></label><label>终点（秒）<input id="to169" type="number" min="0" step=".001"></label></div>'+
+      '<div class="opts169"><label><input id="audio169" type="checkbox" checked> 原声</label><label id="cardOpt"><input id="card169" type="checkbox" checked> 4 秒雕塑片尾</label>'+
+      (stage.journey?'<label><input id="xpCh" type="checkbox" checked> 章节名</label>':'')+lyrChk()+
+      '<label><input id="cache169" type="checkbox" checked> 每 10 秒存断点</label></div>'+
+      '<div class="spec169"><div id="shape169"></div><div><b id="dims169"></b><div id="detail169"></div></div></div><small id="hint169" role="status"></small><div id="jobs169"></div></div>';
+    const go=button('开始导出',true,()=>launch()),back=button('关闭',false,()=>dlg.close());
+    let seq=0,stored,available=true;
+    const start=q('from169'),stop=q('to169'),mode=q('range169');
+    function setRange(){
+      const hit=mode.value==='hit';
+      start.value=hit?H.a.toFixed(3):0;stop.value=hit?H.b.toFixed(3):T.toFixed(3);
+      start.disabled=stop.disabled=mode.value!=='cut';q('cardOpt').hidden=!hit;
+    }
+    function options(){
+      const hit=mode.value==='hit',cut=mode.value==='cut',card=hit&&q('card169').checked?4:0;
+      const a=hit?H.a:cut?start.valueAsNumber:0,b=hit?H.b:cut?Math.min(T,stop.valueAsNumber):T;
+      if(!(a>=0&&b>a&&b<=T)||cut&&stop.valueAsNumber>T+.00051)throw Error('请将起止时间设在曲目内，终点应晚于起点。');
+      const ratio=q('ratio169').value,[width,height]=raster(ratio,+q('size169').value),framerate=+q('fps169').value;
+      const bitrate=(+q('rate169').value||Math.min(120,Math.max(8,Math.round(width*height*framerate*0.245/1e6))))*1e6;
+      const count=Math.ceil((b-a)*framerate-1e-8)+card*framerate;
+      return {a,b,card,hit,ratio,width,height,framerate,bitrate,count,samples:+q('ss169').value,audio:q('audio169').checked,names:!!q('xpCh')?.checked,lyrics:lyrPicked(B),persist:q('cache169').checked};
+    }
+    async function validate(){
+      const id=++seq;go.disabled=true;
+      const hint=q('hint169');hint.textContent='正在检查编码能力…';
+      try{
+        const o=options(),mb=o.count/o.framerate*(o.bitrate/1e6+(o.audio ? .192 : 0))/8;
+        q('dims169').textContent=o.width+' × '+o.height+'　·　'+o.framerate+' fps　·　'+o.bitrate/1e6+' Mbps';
+        q('detail169').textContent=(o.count/o.framerate).toFixed(2)+' 秒　/　'+o.count+' 帧　/　约 '+mb.toFixed(1)+' MB';
+        const shape=q('shape169');shape.style.width=46*Math.min(1,o.width/o.height)+'px';shape.style.height=46*Math.min(1,o.height/o.width)+'px';
+        if(mb>3500)throw Error('单个 MP4 预计超过 3.5 GB，请缩短范围分次导出，或降低码率。');
+        await probe(o);if(id!==seq)return;
+        hint.textContent=(o.audio?'':'无声视频。')+(o.persist?'仅保存在本浏览器，续渲时请用同一首歌、场景和视觉参数。':'未启用断点，关闭页面后需重新渲染。')+(o.samples>1?' 超采样会延长耗时。':'');
+        go.disabled=false;
+      }catch(e){if(id===seq)hint.textContent=e.message}
+    }
+    async function launch(job=null){
+      go.disabled=true;back.disabled=true;
+      try{
+        const o=job?.o||options(),vc=await probe(o);
+        if(!dlg.open||!B.contains(mode))return;
+        if(!job&&stored&&o.persist){q('hint169').textContent='已有断点，请继续、清除，或取消勾选断点后单独导出。';return}
+        if(job&&job.codec!==vc.codec)throw Error('编码器已更换，无法合并。请先保存已有分段。');
+        await run(o,vc,job||{key,uid:Date.now()+'-'+Math.random(),o,codec:vc.codec,parts:0,done:0});
+      }catch(e){say(e.message)}finally{go.disabled=false;back.disabled=false}
+    }
+    setRange();mode.onchange=()=>{setRange();validate()};B.querySelector('.pro169').oninput=validate;
+    try{stored=await read(key)}catch{available=false}
+    if(!B.contains(mode))return;
+    if(!available){q('cache169').checked=false;q('cache169').disabled=true}
+    if(stored){
+      const j=stored,box=q('jobs169');
+      box.innerHTML='<p>上次任务　'+j.o.width+' × '+j.o.height+' · '+j.o.framerate+' fps　'+j.done+' / '+j.o.count+' 帧</p>';
+      const add=(label,fn)=>{const b=document.createElement('button');b.className='pgbtn';b.textContent=label;b.onclick=fn;box.append(b)};
+      add(j.done===j.o.count?'重新封装':'继续上次任务',()=>launch(j));
+      const pick=document.createElement('select');pick.setAttribute('aria-label','已存分段');
+      for(let i=0;i<j.parts;i++)pick.add(new Option('第 '+(i+1)+' 段',i));box.append(pick);
+      add('保存此段',async()=>{try{await savePart(j,+pick.value)}catch(e){say(e.message)}});
+      add('清除断点',async()=>{if(confirm('清除这份任务在本机的所有已渲染分段？')){await discard(j);stored=null;box.replaceChildren();validate()}});
+    }
+    validate();
   }
   // the viewer's lyrics in a video: offered when the song has them and they are switched on (default: included)
   const lyrChk = () => ctx.lyrics && ctx.lyrics() ? `<label class="xpchk"><input type="checkbox" id="xpLy" checked> 带歌词<small>和舞台上看到的一样：逐句出现，唱完的字飞进人声之线</small></label>` : '';
@@ -292,19 +396,6 @@ export function createExporter(ctx) {
     let b = T > L + 0.5 ? snap(a + L, a + 14, Math.min(T, a + 16)) : T;
     const card = st.A.live ? 0 : 4;   // the end card: this song's sculpture, rising where the clip ends, flown to without a cut
     return { a, b, fi: 0.7, fo: card ? 0 : 1.4, card };
-  }
-  async function highlight() {
-    if (!st.A || st.busy) return;
-    const sup = await videoSupport();
-    panel('15 秒高光', '自动找出全曲最强的 15 秒（围绕高潮，起止点卡在拍子上），开头结尾自然淡入淡出。竖屏适合抖音、视频号，横屏适合 B 站、YouTube。');
-    if (!sup) { dlg.querySelector('#xpS').textContent = '这个浏览器还不能在本机编码视频。请用最新版的 Chrome、Edge 或 Safari 打开再试。'; button('关闭', false, () => dlg.close()); return; }
-    const H = highlightWindow();
-    const B = dlg.querySelector('#xpB'); B.innerHTML = `<div class="xpopt" role="radiogroup" aria-label="画面方向">
-      <label><input type="radio" name="xpo" value="v" checked> 竖屏 1080 × 1920<small>抖音、视频号、小红书</small></label>
-      <label><input type="radio" name="xpo" value="h"> 横屏 1920 × 1080<small>B 站、YouTube</small></label></div>
-      ${lyrChk()}
-      <p class="xpnote">${fmtT(H.a)} – ${fmtT(H.b)} · ${(H.b - H.a).toFixed(1)} 秒${H.card ? ` + 结尾雕塑 ${H.card.toFixed(1)} 秒` : ''} · 30 帧/秒${sup.audio ? '' : ' · 这个浏览器不能编码 AAC，视频将没有声音'}</p>`;
-    button('开始导出', true, () => run(B.querySelector('input[name=xpo]:checked').value === 'v', sup, false, H, lyrPicked(B))); button('取消', false, () => dlg.close());
   }
   // a journey's chapter names, drawn over the frames: each world's name in its own lettering, fading up just after
   // the passage into it, holding, then fading; it rises a few pixels as it comes. Soft shadow, no box.
@@ -330,82 +421,199 @@ export function createExporter(ctx) {
     };
     return { draw, fonts: items.map(it => `${it.weight} ${size}px ${it.fam}`) };
   }
-  async function run(vertical, sup, withNames = false, clip = null, withLyr = false) {
-    const W0 = vertical ? 1080 : 1920, H0 = vertical ? 1920 : 1080, fps = 30, A = st.A, buf = st.buffer, T = A.duration, t0 = st.t;
-    const cA = clip ? clip.a : 0, cB = clip ? clip.b : T, N = Math.ceil((cB - cA) * fps), card = clip && clip.card ? clip.card : 0, NC = Math.ceil(card * fps), NT = N + NC, keepShow = stage.show;
-    // a clip fades in from and out to the world's own ground colour (paper stays paper, night stays night)
-    const fadeK = t => clip ? Math.min(1, Math.max(0, (t - cA) / clip.fi), clip.fo ? Math.max(0, (cB - t) / clip.fo) : 1) : 1, smooth = k => k * k * (3 - 2 * k);
-    dlg.querySelector('#xpB').innerHTML = '<canvas class="xpprev" width="270" height="480"></canvas>'; dlg.querySelector('#xpF').innerHTML = '';
-    const prev = dlg.querySelector('.xpprev'); prev.width = vertical ? 216 : 384; prev.height = vertical ? 384 : 216; const pctx = prev.getContext('2d');
-    button('取消', false, () => { cancelled = true; });
+  // Measure the local AAC pipeline with a private impulse. No microphone or audio output.
+  const primingCache=new Map();
+  async function priming(sr){
+    if(primingCache.has(sr))return primingCache.get(sr);
+    if(!window.AudioDecoder)return 0;
+    let error,format,peak=0,peakAt=0,frames=0;
+    const packets=[];
+    const enc=new AudioEncoder({output:(c,m)=>{packets.push(c);format??=m?.decoderConfig},error:e=>error=e});
+    try{
+      enc.configure(audioConfig());
+      for(let i=0;i<12;i++){
+        const pcm=new Float32Array(2048);if(i===3)pcm[0]=pcm[1024]=.95;
+        const d=new AudioData({format:'f32-planar',numberOfFrames:1024,numberOfChannels:2,sampleRate:sr,timestamp:Math.round(i*1024e6/sr),data:pcm});
+        try{enc.encode(d)}finally{d.close()}
+      }
+      await deadline(enc.flush());if(error)throw error;
+    }finally{if(enc.state!=='closed')enc.close()}
+    if(!format)return 0;
+    const dec=new AudioDecoder({output:d=>{
+      try{
+        const a=new Float32Array(d.numberOfFrames);d.copyTo(a,{planeIndex:0,format:'f32-planar'});
+        for(let i=0;i<a.length;i++)if(Math.abs(a[i])>peak){peak=Math.abs(a[i]);peakAt=frames+i}
+        frames+=a.length;
+      }finally{d.close()}
+    },error:e=>error=e});
+    try{dec.configure(format);for(const c of packets)dec.decode(c);await deadline(dec.flush());if(error)throw error}
+    finally{if(dec.state!=='closed')dec.close()}
+    const lead=peakAt-3072;
+    if(peak<.01||lead<0||lead>4096)return 0;
+    primingCache.set(sr,lead);return lead;
+  }
+  async function deadline(work){
+    let timer;
+    try{return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('编码超时，请尝试降低规格。')),30000)})])}
+    finally{clearTimeout(timer)}
+  }
+  function track(o){
+    return {kind:'video',w:o.width,h:o.height,timescale:90000,data:[],pts:[],sizes:[],deltas:[],keys:[],desc:null};
+  }
+  function fileName(o){return 'STOE-'+(st.name||'song').replace(/[\\/:*?"<>|]/g,'_')+'-'+o.width+'x'+o.height+'-'+o.framerate+'fps-'+o.a.toFixed(2)}
+  async function soundtrack(o,from,to){
+    if(!o.audio)return null;
+    const buf=st.buffer,sr=buf.sampleRate,fps=o.framerate;
+    const at={kind:'audio',timescale:sr,sr,channels:2,bitrate:192000,data:[],pts:[],sizes:[],deltas:[],desc:null};
+    at.lead=await priming(sr);
+    const L=buf.getChannelData(0),R=buf.numberOfChannels>1?buf.getChannelData(1):L;
+    const base=Math.round(from*sr/fps),length=Math.round(to*sr/fps)-base,first=Math.round(o.a*sr)+base,last=Math.round((o.b+o.card)*sr);
+    let error;
+    const ae=new AudioEncoder({output:(ch,meta)=>{
+      const d=new Uint8Array(ch.byteLength);ch.copyTo(d);
+      at.data.push(d);at.sizes.push(d.length);at.pts.push(at.deltas.length*1024);at.deltas.push(1024);
+      if(meta?.decoderConfig?.description)at.desc=new Uint8Array(meta.decoderConfig.description).slice();
+    },error:e=>error=e});
+    try{
+      ae.configure(audioConfig());
+      for(let i=0;i<length+at.lead;i+=1024){
+        const m=Math.min(1024,length+at.lead-i),d=new Float32Array(2*m),s=first+i,e=Math.min(s+m,last,first+length,buf.length);
+        if(e>s){d.set(L.subarray(s,e));d.set(R.subarray(s,e),m)}
+        if(o.hit)for(let j=0;j<m;j++){
+          const x=(base+i+j)/sr,k=Math.max(0,Math.min(1,x/.7,(o.b-o.a+o.card-x)/(o.card?1.6:1.4))),g=k*k*(3-2*k);
+          d[j]*=g;d[m+j]*=g;
+        }
+        const frame=new AudioData({format:'f32-planar',sampleRate:sr,numberOfFrames:m,numberOfChannels:2,timestamp:Math.round(i*1e6/sr),data:d});
+        try{ae.encode(frame)}finally{frame.close()}
+        while(ae.encodeQueueSize>32&&!error)await tick();
+        if(error)throw error;
+      }
+      await deadline(ae.flush());if(error)throw error;
+    }finally{if(ae.state!=='closed')ae.close()}
+    if(!at.desc){const i=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000].indexOf(sr);
+      if(i<0)throw Error('AAC 采样率无法封装');const v=(2<<11)|(i<<7)|16;at.desc=Uint8Array.of(v>>8,v&255)}
+    if(at.data.length*1024<length+at.lead)throw Error('音轨不完整');
+    at.playLength=length;
+    return at;
+  }
+  async function assemble(j,lo=0,hi=j.parts){
+    const vt=track(j.o);let from,end;
+    for(let i=lo;i<hi;i++){
+      const p=await read(j.uid+':'+i);
+      if(!p||p.start!==(end??p.start)||!p.keys[0])throw Error('分段缺失，无法拼接。');
+      from??=p.start;end=p.start+p.sizes.length;
+      if(vt.desc&&(p.desc.length!==vt.desc.length||p.desc.some((v,k)=>v!==vt.desc[k])))throw Error('分段编码配置已变化，请分别保存。');
+      vt.desc=p.desc;let pos=0;
+      for(let k=0;k<p.sizes.length;k++){
+        const n=p.sizes[k];vt.data.push(p.bytes.slice(pos,pos+n));pos+=n;vt.sizes.push(n);vt.keys.push(p.keys[k]);
+        vt.pts.push(vt.deltas.length*90000/j.o.framerate);vt.deltas.push(90000/j.o.framerate);
+      }
+    }
+    return muxMP4(vt,await soundtrack(j.o,from,end));
+  }
+  async function savePart(j,i){
+    const blob=await assemble(j,i,i+1);await save(blob,fileName(j.o)+'-part'+(i+1)+'.mp4',say);
+  }
+  async function run(o,vc,job){
+    const {width:w,height:h,framerate:fps,a,b,card,count:N}=o,first=job.done,body=N-card*fps;
+    const keep=stage.show,t0=ctx.now(),dt=1/fps,step=90000/fps;
+    const B=$('xpB'),F=$('xpF');B.innerHTML='<canvas class="xpprev"></canvas>';F.replaceChildren();
+    const prev=B.firstChild;prev.width=Math.round(380*w/Math.max(w,h));prev.height=Math.round(380*h/Math.max(w,h));
+    const pc=prev.getContext('2d'),mix=document.createElement('canvas');mix.width=w;mix.height=h;
+    const g=mix.getContext('2d',{alpha:false}),titles=o.names?chapterTitles(w,h):null,lyrics=o.lyrics?ctx.lyrics?.():null;
+    let pause=false,ve,failure,mp4,vt=track(o),desc,encoderError;
+    const halt=button(o.persist?'暂停并存断点':'取消',false,()=>{if(o.persist)pause=true;else cancelled=true;halt.disabled=true});
     await begin();
-    const vt = { kind: 'video', w: W0, h: H0, timescale: 90000, data: [], pts: [], sizes: [], deltas: [], keys: [], desc: null };
-    const at = sup.audio ? { kind: 'audio', timescale: buf.sampleRate, sr: buf.sampleRate, channels: 2, bitrate: 192000, data: [], pts: [], sizes: [], deltas: [], desc: null } : null;
-    let failed = null;
-    try {
-      // the music first (fast): the decoded original, in 1024-sample frames
-      if (at) {
-        const ae = new AudioEncoder({ output: (ch, meta) => { const d = new Uint8Array(ch.byteLength); ch.copyTo(d); at.data.push(d); at.sizes.push(d.length); at.pts.push(Math.max(0, Math.round(ch.timestamp * at.timescale / 1e6))); at.deltas.push(Math.round((ch.duration || 1024 * 1e6 / at.sr) * at.timescale / 1e6) || 1024);
-          if (meta && meta.decoderConfig && meta.decoderConfig.description && !at.desc) { const ds = meta.decoderConfig.description; at.desc = new Uint8Array(ds instanceof ArrayBuffer ? ds : ds.buffer.slice(ds.byteOffset, ds.byteOffset + ds.byteLength)); } }, error: e => { failed = e; } });
-        ae.configure({ codec: 'mp4a.40.2', sampleRate: buf.sampleRate, numberOfChannels: 2, bitrate: 192000 });
-        const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L, s0 = Math.round(cA * buf.sampleRate), n = Math.round((cB + card) * buf.sampleRate) - s0, tot = n / buf.sampleRate;   // the music runs on under the end card (silence past the song's end)
-        for (let i = 0; i < n; i += 1024) { const m = Math.min(1024, n - i), d = new Float32Array(m * 2); { const e0 = Math.min(buf.length, s0 + i), e1 = Math.min(buf.length, s0 + i + m); d.set(L.subarray(e0, e1), 0); d.set(R.subarray(e0, e1), m); }
-          if (clip) for (let k = 0; k < m; k++) { const x = (i + k) / buf.sampleRate, g = smooth(Math.min(1, x / clip.fi, Math.max(0, (tot - x) / (card ? 1.6 : clip.fo)))); d[k] *= g; d[m + k] *= g; }
-          ae.encode(new AudioData({ format: 'f32-planar', sampleRate: buf.sampleRate, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(i * 1e6 / buf.sampleRate), data: d }));
-          if (ae.encodeQueueSize > 64) await tick(); }
-        await ae.flush(); ae.close();
-        if (!at.desc) { const fi = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000].indexOf(at.sr); const v = (2 << 11) | ((fi < 0 ? 4 : fi) << 7) | (2 << 3); at.desc = Uint8Array.of(v >> 8, v & 255); }
+    try{
+      if(first<N){
+        stage.setFixedSize(w,h);stage.cancelShow();stage.cam.init=false;stage.lastEmitT=-10;
+        if(stage.canvas.width!==w||stage.canvas.height!==h)throw Error('画布尺寸不匹配，请降低分辨率。');
+        const gl=stage.renderer.getContext();
+        const stamp=i=>Math.round(i*1e6/fps);
+        ve=new VideoEncoder({output:(chunk,meta)=>{
+          const d=new Uint8Array(chunk.byteLength);chunk.copyTo(d);
+          const pos=job.done+vt.data.length;
+          if(Math.abs(chunk.timestamp-stamp(pos))>2||(!vt.data.length&&chunk.type!=='key'))encoderError=Error('编码器跳帧或帧序异常，请降低导出规格。');
+          if(meta?.decoderConfig?.description)desc=new Uint8Array(meta.decoderConfig.description).slice();
+          vt.desc=desc;vt.sizes.push(d.length);vt.keys.push(chunk.type==='key');vt.pts.push(pos*step);vt.deltas.push(step);vt.data.push(d);
+        },error:e=>encoderError=e});
+        ve.configure(vc);
+        if(titles||lyrics)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2000))]);
+        bar(first/N,'准备运镜与粒子…');
+        const start=Math.min(first,body);
+        const warm=Math.max(-Math.floor(a*fps),start-6*fps);
+        stage.prefill(Math.max(0,a+warm*dt));
+        for(let i=warm;i<start;i++){stage.update(a+i*dt,dt,true);if(i%48===0)await tick()}
+        const background='#'+(stage.sceneDef.bg>>>0).toString(16).padStart(6,'0');
+        const ts=performance.now();
+        const smooth=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)};
+        for(let i=first;i<N&&!cancelled;i++){
+          const cardFrame=i>=body,t=cardFrame?b:a+i*dt;
+          if(cardFrame){
+            const s=(i-body)*dt,lin=(x,l,h)=>Math.min(1,Math.max(0,(x-l)/(h-l)));
+            if(i===body||i===first)stage.enterFinale(b);
+            if(!stage.sculpt)throw Error('雕塑片尾未能生成。');
+            const rk=lin(s,.2,2);
+            stage.show.card={rev:rk<1?1-(1-rk)**2.2:1.001,dim:smooth(lin(s,.7,2.3)),tw:22+6*s/card};
+            stage.show.k=lin(s,0,1.8);
+          }
+          stage.update(t,dt,!cardFrame);
+          if(o.samples>1)await stage.renderStill(o.samples,true);else stage.render();
+          if(stage.gpuLost||gl.isContextLost()||gl.getError())throw Error('显卡渲染失败，请尝试降低采样或分辨率。');
+          g.drawImage(stage.canvas,0,0,w,h);
+          if(!cardFrame){titles?.draw(g,t);lyrics?.draw(g,w,h,t)}
+          if(o.hit){
+            const k=smooth(cardFrame?(N-i-1)/(.8*fps):Math.min((t-a)/.7,card?1:(b-t)/1.4));
+            if(k<1){g.globalAlpha=1-k;g.fillStyle=background;g.fillRect(0,0,w,h);g.globalAlpha=1}
+          }
+          const frame=new VideoFrame(mix,{timestamp:stamp(i),duration:stamp(i+1)-stamp(i)});
+          try{ve.encode(frame,{keyFrame:i===job.done||i%(fps*2)===0})}finally{frame.close()}
+          const until=performance.now()+15000;
+          while(ve.encodeQueueSize>1&&!encoderError){
+            if(performance.now()>until||gl.isContextLost())throw Error('编码器未响应，请降低导出规格。');
+            await new Promise(r=>setTimeout(r,4));
+          }
+          if(encoderError)throw encoderError;
+          if(i%3===0||i===first){
+            pc.drawImage(mix,0,0,prev.width,prev.height);
+            const eta=(performance.now()-ts)/1000/(i-first+1)*(N-i-1);
+            bar((i+1)/N,(i+1)+' / '+N+' 帧　·　预计剩余 '+fmtT(eta)+(job.parts?'　·　已存 '+job.parts+' 段':''));
+            await tick();
+          }
+          if((o.persist&&(i+1-job.done>=10*fps||pause||cancelled))||i===N-1){
+            await deadline(ve.flush());if(encoderError)throw encoderError;
+            if(!vt.desc||job.done+vt.data.length!==i+1)throw Error('编码帧数不完整，请降低导出规格。');
+            if(o.persist){
+              const part={start:job.done,sizes:vt.sizes,keys:vt.keys,desc:vt.desc,bytes:new Blob(vt.data)};
+              const next={...job,done:i+1,parts:job.parts+1};
+              await dbop(s=>{s.put(part,job.uid+':'+job.parts);s.put(next,job.key)},'readwrite');
+              Object.assign(job,next);vt=track(o);
+            }
+            if(pause||cancelled)break;
+          }
+        }
       }
-      // the flight: every frame rendered at full size, then encoded
-      const ve = new VideoEncoder({ output: (ch, meta) => { const d = new Uint8Array(ch.byteLength); ch.copyTo(d); vt.data.push(d); vt.sizes.push(d.length); vt.pts.push(Math.round(ch.timestamp * 90000 / 1e6)); vt.keys.push(ch.type === 'key');
-        if (meta && meta.decoderConfig && meta.decoderConfig.description && !vt.desc) { const ds = meta.decoderConfig.description; vt.desc = new Uint8Array(ds instanceof ArrayBuffer ? ds : ds.buffer.slice(ds.byteOffset, ds.byteOffset + ds.byteLength)); } }, error: e => { failed = e; } });
-      ve.configure({ codec: sup.codec, width: W0, height: H0, bitrate: 8e6, framerate: fps, avc: { format: 'avc' }, latencyMode: 'quality' });
-      stage.setFixedSize(W0, H0); stage.cancelShow && stage.cancelShow(); stage.cam.init = false; stage.lastEmitT = -10;
-      const CT = withNames ? chapterTitles(W0, H0) : null, LYR = withLyr && ctx.lyrics ? ctx.lyrics() : null; let comp = null, cg = null;
-      if (clip) {   // the flight is already under way when the clip opens: trails, particles and camera settle first
-        for (let x = Math.max(0, cA - 6); x < cA; x += 1 / fps) stage.update(x, 1 / fps, true);
-        comp = document.createElement('canvas'); comp.width = W0; comp.height = H0; cg = comp.getContext('2d'); }
-      const bgHex = '#' + (stage.sceneDef.bg >>> 0).toString(16).padStart(6, '0');
-      if (LYR && !cg) { comp = document.createElement('canvas'); comp.width = W0; comp.height = H0; cg = comp.getContext('2d');
-        try { await Promise.race([document.fonts.load('600 40px "Noto Serif SC"', '歌词'), new Promise(r => setTimeout(r, 4000))]); } catch {} }
-      if (CT && !cg) { comp = document.createElement('canvas'); comp.width = W0; comp.height = H0; cg = comp.getContext('2d');
-        try { await Promise.race([Promise.all(CT.fonts.map(f => document.fonts.load(f, '旅程章世界'))), new Promise(r => setTimeout(r, 4000))]); } catch {} }
-      const tStart = performance.now();
-      for (let i = 0; i < NT && !cancelled && !failed; i++) {
-        const t = Math.min(T, cA + i / fps), inCard = i >= N;
-        if (!inCard) { stage.update(t, 1 / fps, true); stage.render(); }
-        else {   // the end card, with no cut: the piece grows into its sculpture right where the clip ends; the camera
-          // flies from the clip's last frame to it, the world recedes behind it, and it turns slowly until the close
-          const j = i - N, s = j / fps, lin = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
-          if (j === 0) stage.enterFinale(cB);
-          if (!stage.sculpt) break;
-          const rk = lin(s, 0.2, 2.0), dk = lin(s, 0.7, 2.3);
-          stage.show.card = { rev: rk < 1 ? 1 - (1 - rk) ** 2.2 : 1.001, dim: smooth(dk), tw: 22 + 6 * s / card };
-          stage.show.k = lin(s, 0, 1.8); stage.update(cB, 1 / fps, false); stage.render(); }
-        let src = stage.canvas; if (CT || clip || LYR) { cg.globalAlpha = 1; cg.drawImage(stage.canvas, 0, 0, W0, H0); if (CT) CT.draw(cg, t); if (LYR && !inCard) LYR.draw(cg, W0, H0, t);
-          if (clip) { const j = i - N, k = smooth(inCard ? Math.min(1, (NC - 1 - j) / (0.8 * fps)) : fadeK(t)); if (k < 1) { cg.globalAlpha = 1 - k; cg.fillStyle = bgHex; cg.fillRect(0, 0, W0, H0); cg.globalAlpha = 1; } }
-          src = comp; }
-        const vf = new VideoFrame(src, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-        ve.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close();
-        if (i % 6 === 0) { pctx.drawImage(src, 0, 0, prev.width, prev.height);
-          const el = (performance.now() - tStart) / 1000, eta = el / (i + 1) * (NT - i - 1); bar(i / NT, `正在渲染 ${fmtT(t)} / ${fmtT(cB)} · 还需约 ${eta > 90 ? Math.ceil(eta / 60) + ' 分钟' : Math.ceil(eta) + ' 秒'}`); }
-        while (ve.encodeQueueSize > 4 && !failed) await new Promise(r => setTimeout(r, 2));
-        if (i % 3 === 0) await tick();
+      if(!pause&&!cancelled){
+        halt.disabled=true;bar(1,'正在封装音轨与视频…');
+        mp4=o.persist?await assemble(job):muxMP4(vt,await soundtrack(o,0,N));
       }
-      if (!cancelled && !failed) { bar(1, '正在封装 MP4…'); await ve.flush(); }
-      ve.close();
-    } catch (e) { failed = e; }
-    if (card) { stage.disposeSculpture(); stage.show = null; if (keepShow && keepShow.mode === 'finale') stage.enterFinale(); stage.show = keepShow; }   // the clip's sculpture stood mid-route: the real one is rebuilt
-    end(t0);
-    if (failed || cancelled) { console.error(failed); dlg.querySelector('#xpS').textContent = cancelled ? '已取消。' : '导出时出错了，请刷新页面后再试。'; dlg.querySelector('#xpF').innerHTML = ''; button('关闭', false, () => dlg.close()); return; }
-    // durations from the timestamps (frames come out in presentation order: no reordering in these encoders);
-    // should one ever not, the frames are put in order by time
-    if (vt.pts.some((p, i) => i && p < vt.pts[i - 1])) { const o = vt.pts.map((p, i) => i).sort((a, b) => vt.pts[a] - vt.pts[b]); for (const k of ['data', 'pts', 'sizes', 'keys']) vt[k] = o.map(i => vt[k][i]); }
-    for (let i = 0; i < vt.pts.length; i++) vt.deltas.push(i + 1 < vt.pts.length ? Math.max(1, vt.pts[i + 1] - vt.pts[i]) : 90000 / fps);
-    const mp4 = muxMP4(vt, at && at.data.length ? at : null), name = `STOE-${(st.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}-${clip ? (vertical ? '15秒高光' : '15秒高光-横屏') : vertical ? '竖屏' : '横屏'}.mp4`;
-    dlg.querySelector('#xpB').innerHTML = ''; const v = document.createElement('video'); v.src = URL.createObjectURL(mp4); v.controls = true; v.playsInline = true; v.className = 'xpvid'; dlg.querySelector('#xpB').appendChild(v);
-    dlg.querySelector('#xpS').textContent = `完成：${W0} × ${H0} · ${clip ? (cB - cA + card).toFixed(1) + ' 秒' : fmtT(T)} · ${(mp4.size / 1048576).toFixed(0)} MB。保存后可以直接发到朋友圈或微信。`;
-    dlg.querySelector('#xpF').innerHTML = ''; button('保存视频', true, () => save(mp4, name, say)); button('关闭', false, () => dlg.close());
+    }catch(e){failure=e}
+    finally{
+      if(ve&&ve.state!=='closed')ve.close();
+      try{if(card&&stage.show!==keep){stage.disposeSculpture();stage.show=null;if(keep?.mode==='finale')stage.enterFinale()}stage.show=keep;end(t0)}
+      finally{st.busy=false}
+    }
+    F.replaceChildren();$('xpBar').hidden=true;
+    if(!mp4){
+      say((failure?'导出中断 · '+failure.message:'已停止')+(job.parts?'　已保存 '+job.done+' 帧，可继续或下载分段。':''));
+      button('返回导出设置',true,()=>studio(o.hit));button('关闭',false,()=>dlg.close());return;
+    }
+    const v=document.createElement('video');v.src=URL.createObjectURL(mp4);v.controls=true;v.playsInline=true;v.className='xpvid';B.replaceChildren(v);
+    dlg.addEventListener('close',()=>{v.pause();URL.revokeObjectURL(v.src);v.removeAttribute('src');v.load();if(B.contains(v)){B.replaceChildren();F.replaceChildren()}},{once:true});
+    say(w+' × '+h+'　·　'+fps+' fps　·　'+(N/fps).toFixed(2)+' 秒　·　'+(mp4.size/1e6).toFixed(1)+' MB'+(o.persist?'　分段保留在本机，可在导出设置清除。':''));
+    button('保存视频',true,()=>save(mp4,fileName(o)+'.mp4',say));
+    if(job.parts)button('管理分段',false,()=>{dlg.close();setTimeout(()=>studio(o.hit),100)});
+    button('关闭',false,()=>dlg.close());
   }
   return { poster, sculpturePoster, postcards, video, highlight };
 }

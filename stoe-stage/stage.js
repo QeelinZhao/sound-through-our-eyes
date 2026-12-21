@@ -15,6 +15,136 @@ import { createWorld, DUSK_GLSL, BB_GLSL, GPUCAPS } from './world.js';
 import { BandAvatars } from './band.js';
 import { buildSculpture, sculpturePose } from './sculpture.js';
 
+// Angles in degrees, distance & altitude in membrane diameters.
+// Each six-knot take is a continuous periodic Catmull-Rom curve.
+// [azimuth, distance, height, lateral lead, vertical aim, vertical FOV, bank]
+const FLIGHT = [
+ [12,0,[[ -56,1.51,.68,-.21,.09,49,-4],[-23,1.04,.32,-.13,.07,54,-10],[35,.62,.22,.11,.07,68,11],[87,.81,.53,.19,.02,60,6],[96,1.15,1.05,.04,0,47,-5],[4,1.46,1.12,-.2,.06,47,-12]]],
+ [20,68,[[52,1.97,.58,.27,.24,43,1],[34,1.56,.32,.32,.17,46,3],[1,1.16,.24,.23,.15,52,4],[-36,.89,.37,-.03,.12,56,1],[-58,1.15,.85,-.21,.14,51,-4],[2,1.81,.96,-.29,.24,46,-3]]],
+ [16,16,[[-64,1.74,.68,-.23,.18,50,-4],[-24,1.12,.28,-.21,.16,59,-12],[30,.63,.26,.09,.1,68,9],[74,.85,.77,.19,.06,59,12],[45,1.35,1.31,.2,.14,48,3],[-27,1.77,1.19,-.08,.19,45,-8]]],
+ [16,48,[[52,1.84,1.14,.24,.22,49,6],[10,1.43,.62,.23,.18,57,10],[-42,.9,.28,-.08,.15,64,-6],[-64,.72,.44,-.17,.08,61,-9],[-6,1.16,.79,-.17,.28,56,-6],[46,1.56,1.35,.09,.22,47,2]]],
+ [16,4,[[-27,1.78,.52,-.26,.26,48,-3],[-11,1.34,.19,-.18,.16,54,-7],[12,.78,.135,.04,.105,64,2],[53,.64,.23,.16,.103,66,10],[74,1.16,.58,.17,.15,53,5],[20,1.68,.8,-.16,.24,47,-7]]],
+ [12,28,[[38,1.25,1.54,.14,.04,54,6],[8,.99,.84,.17,.01,64,12],[-36,.7,.31,-.04,.1,69,1],[-78,.86,.24,-.22,.16,63,-13],[-24,1.13,.39,-.19,.16,59,-7],[32,1.47,.89,.0,.15,50,3]]],
+ [16,32,[[-48,1.44,1.18,-.24,.04,49,-6],[-7,.97,.51,-.14,.05,57,-10],[49,.58,.28,.12,.055,69,12],[94,.91,.31,.2,.11,62,10],[56,1.25,.74,.11,.13,54,0],[-13,1.48,1.28,-.19,.07,48,-9]]],
+ [16,56,[[-51,2.12,.92,.21,.34,46,10],[-27,1.64,.51,.13,.24,56,6],[12,1.05,.32,-.12,.21,61,-5],[65,.75,.62,-.15,.1,66,-14],[101,1.15,1.12,-.09,.13,53,-9],[14,1.83,1.42,.07,.24,44,8]]],
+ [16,0,[[32,1.82,.94,.19,.27,50,4],[19,1.36,.39,.14,.2,55,7],[-9,.93,.18,.02,.145,62,0],[-47,.87,.26,-.16,.17,59,-8],[-69,1.31,.5,-.18,.29,54,-7],[-16,1.84,.84,.05,.31,47,3]]],
+ [16,60,[[56,1.78,.42,.28,.25,46,4],[19,1.33,.26,.23,.14,54,10],[-22,.85,.24,.02,.1,62,0],[-59,.74,.66,-.16,.09,65,-10],[-65,1.11,1.18,-.24,.08,55,-6],[4,1.52,.94,-.13,.17,49,3]]],
+ [16,64,[[-37,1.72,.75,-.23,.19,47,-6],[3,1.19,.42,-.19,.15,55,-7],[32,.88,.23,-.02,.12,61,2],[13,.78,.32,.18,.08,63,9],[-36,1.21,.5,.24,.14,54,6],[-65,1.54,.83,-.02,.18,48,-3]]],
+ [16,12,[[48,1.64,.22,.25,.27,54,6],[22,1.28,.21,.14,.19,60,11],[-21,.78,.37,-.1,.09,66,-6],[-59,.72,.74,-.2,.06,62,-12],[-25,1.16,1.02,-.13,.16,53,-4],[29,1.63,.73,.19,.26,48,5]]],
+ [16,40,[[-37,1.86,.48,-.25,.24,49,-5],[-3,1.31,.29,-.17,.19,57,-9],[40,.82,.28,.1,.13,65,7],[72,.92,.59,.12,.29,61,9],[29,1.47,.81,-.08,.37,54,-3],[-29,1.75,.74,-.21,.3,46,-6]]]
+];
+// The 13 periodic takes come from v137. Anchor the release to song time, so
+// seeking, live playback and offline rendering use the same choreography.
+// signed sweep, skim distance, altitude, exit distance, climb, bank, time scale, gaze
+const TAKES173=[
+ [132,.47,.14,1.46,1.42,19,1,.12], // silver
+ [-88,.61,.20,1.81,.91,10,1.18,.19],
+ [118,.53,.19,1.29,1.62,17,.98,.13],
+ [-114,.55,.18,1.48,1.22,15,1.08,.16],
+ [95,.62,.115,1.94,.56,12,1.09,.12], // tide
+ [-144,.48,.23,1.16,1.76,21,.93,.12],
+ [138,.49,.155,1.38,1.52,20,.95,.13],
+ [-127,.59,.20,2.23,1.72,16,1.14,.22], // void
+ [-96,.66,.14,1.91,.89,11,1.15,.17],
+ [111,.55,.15,1.82,1.06,16,1.03,.15],
+ [-83,.63,.17,1.57,.83,10,1.2,.16],
+ [116,.62,.18,1.96,1.25,14,1.1,.21],
+ [-130,.57,.22,1.51,1.64,18,1,.24]
+];
+function direct174(v,id,t,spb,drops,wave){
+ const [sweep,near,low,far,high,roll,speed,gaze]=TAKES173[id];
+ const rate=wave?speed*Math.max(.86,Math.min(1.15,Math.sqrt(spb/.55))):1;
+ let sum=0,remain=1;
+ const mix=[0,0,0,0,0,0,0];
+ for(const d of drops){
+  const u=(t-d.t)/(rate*(d.moment?1:.68));
+  if(u< -3.6||u>6.3)continue;
+  const ease=(a,b)=>smoother01((u-a)/(b-a));
+  const w=ease(-3.6,wave?-1.44:-1.6)*(1-ease(3.1,6.3))*(d.moment?1:wave?.57:.65);
+  let target;
+  if(!wave){
+   const side=Math.round(d.t)%2?1:-1;
+   const skim=[4,8,10].includes(id),vast=[7,11,12].includes(id);
+   const dive=ease(-2.15,.02),exit=ease(.22,2.85),lift=ease(.06,2.32);
+   const pass=ease(-1.56,2.06),arc=ease(-.1,4.6);
+   const close=skim?.62:vast?.58:.51,deck=skim?.13:.18;
+   target=[side*(-62+96*pass+54*arc),
+    1.73-(1.73-close)*dive+(vast?1.76:1.34)*exit,
+    1.10-(1.10-deck)*dive+(skim?.78:vast?1.49:1.23)*lift,
+    side*(.135-.27*pass),.09+.18*lift+(vast?.045:0),
+    47+22*dive+8*Math.exp(-((u-.46)**2)/.52)-16*exit,
+    side*(-13+30*pass-19*arc)];
+  }else{
+  const dir=Math.sign(sweep)*(Math.round(d.t)%2?1:-1);
+  // Hold a compressed view before diving. Lead the physical lens lag by ~120ms.
+  const charge=ease(-2.5,-1.2),rush=ease(-1.54,-.09),lift=ease(.04,1.85);
+  const exit=ease(.36,2.82),turn=ease(-1.08,1.48),drift=ease(-2.6,4.32);
+  const track=ease(-.37,.65)*(1-ease(.77,2.42));
+  target=[
+   dir*Math.abs(sweep)*1.17*(-.46+.65*turn+.35*drift),
+   near+(1.48+.47*charge-near)*(1-rush)+(far*1.09-near)*exit,
+   low+(.72+.26*charge-low)*(1-rush)+(high*1.13-low)*lift,
+   dir*(.18-.32*ease(-.88,1.17)+.14*exit),
+   gaze+.105*track+.045*exit,
+   50-8*charge+36*ease(-1.23,.13)-25*ease(.55,2.88),
+   dir*Math.min(24,roll*1.2)*(-.7*ease(-2,-.58)+1.7*ease(-.6,.86)-1.12*ease(.94,2.73))];
+  }
+  // Blend overlapping accents without switching abruptly to the strongest event.
+  const q=w*w*w*w;
+  sum+=q;remain*=1-w;
+  for(let i=0;i<7;i++)mix[i]+=target[i]*q;
+ }
+ if(sum)for(let i=0;i<7;i++)v[i]+=(mix[i]/sum-v[i])*(1-remain);
+}
+function flight172(s,t,dt,fr,reset){
+  const A=s.A,spb=A.tempo>40?60/A.tempo:.625;
+  const r=s.cam.flight172??={};
+  reset=reset||r.song!==A||Math.abs(t-r.time)>.6;
+  r.time=t;r.song=A;
+  const h=Math.min(.1,Math.max(0,dt)),follow=(x,y,v)=>reset||x==null?y:x+(y-x)*(1-Math.exp(-h*v));
+  const delta=x=>Math.atan2(Math.sin(x),Math.cos(x));
+  const yaw=Math.atan2(-fr.tan.x,-fr.tan.z);
+  r.course=reset?yaw:r.course+Math.tanh(delta(yaw-r.course)*1.7)*.52*h;
+  const pose=def=>{
+    const id=def.style,[beats,phase,keys]=FLIGHT[id];
+    const x=(t-phase*spb)/Math.max(8.7,beats*spb)*6,j=Math.floor(x),z=x-j;
+    const at=i=>keys[((j+i)%6+6)%6],a=at(-1),b=at(0),c=at(1),d=at(2);
+    const v=b.map((p,k)=>p+.5*z*(c[k]-a[k]+z*(2*a[k]-5*p+4*c[k]-d[k]+z*(3*(p-c[k])+d[k]-a[k]))));
+    v[0]*=s.direct173?1.09:1.06;
+    v[2]+=Math.max(0,v[2]-.25)*(s.direct173?.08:.13);
+    direct174(v,id,t,spb,s.drops||[],s.direct173);
+    const w=def.width;
+    return [v[0]*Math.PI/180,w*v[1],w*v[2],w*v[3],w*v[4],v[5],v[6]*Math.PI/180];
+  };
+  const tr=s.trans;
+  let v=pose(s.sceneDef);
+  if(tr?.oldDef){
+    const old=pose(tr.oldDef),m=smoother01((tr.manual?tr.age:t-tr.ts)/tr.dur);
+    v=old.map((x,i)=>x+(v[i]-x)*m);
+  }
+  const [az,range,y,pan,tilt,fov,bank]=v;
+  const angle=r.course+az;
+  r.angle=reset?angle:r.angle+delta(angle-r.angle)*(1-Math.exp(-h*7.6));
+  const X=Math.sin(r.angle),Z=Math.cos(r.angle);
+  const W=s.worldFx,eye=fr.p.clone().set(X*range,y,Z*range),probe=fr.p.clone();
+  let fit=1;
+  if(W?.blocked){
+    for(const point of [fr.p,A.live?fr.p:s.frameAt(Math.min(t+.4,A.duration)).p]){
+      for(let k=6;k<=12;k++)if(W.blocked(probe.copy(point).addScaledVector(eye,k/12))){
+        fit=Math.min(fit,Math.max(.53,(k-1.3)/12));break;
+      }
+    }
+  }
+  r.fit=follow(r.fit,fit,fit<r.fit?9:2.4);
+  r.distance=follow(r.distance,range*r.fit,8);
+  r.y=follow(r.y,Math.max(y,GROUND_Y-fr.p.y+1.05),8);
+  r.pan=follow(r.pan,pan*r.fit,7);r.tilt=follow(r.tilt,tilt,7);
+  r.bank=follow(r.bank,bank,6);r.fov=follow(r.fov,fov,7);
+  const pos=fr.p.clone().add(eye.set(X*r.distance,r.y,Z*r.distance));
+  const look=fr.p.clone().add(eye.set(Z*r.pan,r.tilt,-X*r.pan));
+  return {pos,look,bank:r.bank,fov:r.fov};
+}
+
 const PACK = 64;                 // frames per row in the per-frame textures
 const COLS = 145;                // samples across the field
 const ROW_DT = 0.055;            // field rows along the trajectory (seconds)
@@ -104,7 +234,14 @@ attribute vec4 aP0;   // birth, s0, v0, seed
 attribute vec4 aP1;   // life, kind, flow, colour mix
 attribute vec3 aO;    // origin (kind 1)
 attribute vec3 aVel;  // initial velocity (kind 1)
-uniform float uTime, uDrag, uGrav, uFlutter, uRest, uLag;
+uniform float uTime, uDrag, uGrav, uFlutter, uRest, uLag, uStill;
+uniform vec4 uGrainProfile; // drag variation, drift, tail exponent, release attenuation
+// A negative flow marks the main shell only. Preserve its narrow speed spread.
+float shellFlag(){return step(.5,aP1.y)*step(aP1.z,-.5);}
+float shellGain(float t){
+  float dense=1.-smoothstep(.055,.41,t);
+  return 1.-shellFlag()*dense*uGrainProfile.w;
+}
 uniform vec4 uGather;   // build-up before a drop: released particles are drawn back toward this point (w = strength)
 uniform vec2 uRes;
 vec3 posAt(float t, vec3 o, vec3 v0, float c, vec3 vt) { return o + (v0 - vt) * (1.0 - exp(-c * t)) / c + vt * t; }
@@ -120,10 +257,16 @@ vec3 motion(float age) {
   }
   gH = 0.3;                     // released: linear (Stokes) drag c and gravity g, solved exactly —
   // x(t) = x₀ + (v₀ − v_T)(1 − e^(−ct))/c + v_T t with terminal velocity v_T = g/c; turbulence grows like √t (Brownian)
-  float c = max(uDrag, 0.05);
+  float grain=fract(seed*7.13);
+  float massShift=(.5-grain)*uGrainProfile.x*mix(1.,.18,shellFlag());
+  float c = max(uDrag*(1.+massShift*(1.-uStill)), 0.05);
   vec3 vt = vec3(0.0, uGrav / c, 0.0);
   vec3 sw = vec3(sin(seed * 17.0 + age * 1.3), cos(seed * 23.0 + age * 0.9), sin(seed * 31.0 + age * 1.1)) * 0.3 * sqrt(age);
   vec3 fl = uFlutter * vec3(sin(age * 3.1 + seed * 40.0), 0.0, cos(age * 2.3 + seed * 29.0)) * (1.0 - exp(-age));   // falling leaves side-slip
+  // World-space crosswind. Sample the same function at every trail point.
+  float wind=dot(aO.xz,vec2(.37,-.26))+aP0.x*.69+age*1.65;
+  sw.xz+=vec2(sin(wind),cos(.81*wind+seed*1.9))*uGrainProfile.y*
+     (1.-uStill)*smoothstep(.08,1.65,age)*(.65+grain*.7);
   vec3 p = posAt(age, aO, aVel, c, vt) + sw + fl;
   // landing on the stage plane: find the moment of contact (bisection), reflect the normal velocity with the scene's
   // restitution e and keep 70 % of the tangential (friction), then fly on; at the second contact it comes to rest
@@ -157,188 +300,106 @@ float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
 float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; } return s; }
 float fbm3(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; } return s * 1.143; }   /* three octaves: for layers seen through a medium */`;
 
-// ------------------------------------------------------------------ journey passages: one per pair of worlds
-// Each change of world has its own passage, chosen by where the journey comes from and where it goes. The old world
-// is drawn over the new one through a mask (and, for some passages, pieces of it lift off as particles):
-//   墨点化花瓣 (→ peach): the old picture tears open from the membrane; pieces lift off as ink blots that open into
-//                        petals and drift away on the wind
-//   穿出水面 (reef →):    the camera rises through the water surface: the waterline sweeps down the frame
-//   沉入海底 (→ reef):    the waterline climbs up the frame as the camera sinks under
-//   沙粒升空成星 (→ void): grains of the old picture are drawn up into the sky and settle there as stars
-//   墨色晕开 (→ ink):     the new world bleeds in like ink on wet paper, a darker edge where it spreads
-//   冰霜蔓延 (→ ice):     a frost front of needle crystals
-//   余烬燃尽 (→ forge, ironflower): the old picture burns away behind a thin ember edge, embers rising
-//   潮水漫过 (→ tide):    a wave washes up the frame with a lace of foam
-//   霓虹碎块 (→ cyber):   the old picture switches off block by block, rows slipping just before
-//   吹散 (others):        the old picture blown outward from the membrane
+// Transition timing in beats: release, arrival, detail overlap, highlight persistence,
+// midtone tint and palette family. No screen coordinate determines the cut.
 export const TSTYLE = {
-  blow: { m: 0, f: 1.0, name: '吹散' }, petal: { m: 1, f: 1.4, name: '化作花瓣' }, surface: { m: 2, f: 1.45, cam: 'dip', name: '穿出水面' },
-  ascend: { m: 3, f: 1.55, name: '升空成星' }, dive: { m: 4, f: 1.35, cam: 'dip', name: '沉入海底' }, ink: { m: 5, f: 1.25, name: '墨色晕开' },
-  frost: { m: 6, f: 1.2, name: '冰霜蔓延' }, ember: { m: 7, f: 1.25, name: '余烬燃尽' }, tide: { m: 8, f: 1.3, name: '潮水漫过' }, glitch: { m: 9, f: 0.9, name: '霓虹碎块' } };
-export function transStyle(from, to) {
-  let k = 'blow';
-  if (from === 'reef' && to !== 'reef') k = 'surface';
-  else if (to === 'reef') k = 'dive';
-  else if (to === 'peach') k = 'petal';
-  else if (to === 'void') k = 'ascend';
-  else if (to === 'ink') k = 'ink';
-  else if (to === 'ice') k = 'frost';
-  else if (to === 'forge' || to === 'ironflower') k = 'ember';
-  else if (to === 'tide') k = 'tide';
-  else if (to === 'cyber') k = 'glitch';
-  const s = { key: k, ...TSTYLE[k] };
-  if (k === 'petal' && from === 'ink') s.name = '墨点化花瓣';
-  if (k === 'ascend' && from === 'dune') s.name = '沙粒升空成星';
-  return s;
+ silver: [1.1,1.25,.43,.12,0xcde4ff,'metal','银光接续'],
+ ink: [1.72,1.85,.62,-.09,0xede1cb,'paper','纸色渐显'],
+ glass: [1.22,1.34,.45,.14,0xbee8ff,'cold','晶光相融'],
+ lacquer:[1.41,1.52,.46,.17,0xffd493,'gold','暖灯入云'],
+ tide: [1.45,1.67,.53,.09,0x9acdee,'water','月光相接'],
+ cyber:[.92,1.06,.36,.11,0x8bedea,'metal','霓虹交叠'],
+ forge:[1.16,1.24,.39,.19,0xff9561,'fire','炉光升温'],
+ void:[1.65,1.85,.54,.21,0xb4c2ff,'sky','星光渐现'],
+ ice:[1.38,1.64,.52,.12,0x90eedb,'cold','冰光相融'],
+ dune:[1.54,1.48,.49,.08,0xffc390,'earth','沙色过渡'],
+ peach:[1.58,1.75,.58,-.04,0xffcac4,'paper','桃色渐显'],
+ reef:[1.63,1.62,.54,.06,0x67dadd,'water','水色渐深'],
+ ironflower:[1.32,1.31,.42,.18,0xffb462,'fire','灯火接续']
+};
+// Calibrated from the 13 matched 21 s frames (Synthetic Pulse).
+// Exit softness, entry softness, light field radius, exposure lead.
+const TRANSFER={
+ silver:{"ink":[0.464,0.422,0.043,0.856],"glass":[0.407,0.384,0.035,0.244],"lacquer":[0.444,0.426,0.04,0.23],"tide":[0.43,0.412,0.038,0.251],"cyber":[0.42,0.385,0.037,0.338],"forge":[0.429,0.403,0.038,0.307],"void":[0.421,0.396,0.037,0.276],"ice":[0.424,0.385,0.037,0.289],"dune":[0.418,0.372,0.036,0.256],"peach":[0.464,0.453,0.043,0.593],"reef":[0.464,0.422,0.043,0.465],"ironflower":[0.42,0.376,0.037,0.327]},
+ ink:{"silver":[0.422,0.464,0.043,0.856],"glass":[0.422,0.441,0.043,0.843],"lacquer":[0.422,0.446,0.043,0.856],"tide":[0.422,0.446,0.043,0.835],"cyber":[0.422,0.429,0.043,0.89],"forge":[0.422,0.438,0.043,0.89],"void":[0.422,0.439,0.043,0.89],"ice":[0.422,0.426,0.043,0.89],"dune":[0.422,0.418,0.043,0.83],"peach":[0.421,0.452,0.043,0.494],"reef":[0.422,0.422,0.043,0.621],"ironflower":[0.422,0.42,0.043,0.89]},
+ glass:{"silver":[0.384,0.407,0.035,0.244],"ink":[0.441,0.422,0.043,0.843],"lacquer":[0.415,0.42,0.039,0.244],"tide":[0.395,0.401,0.036,0.237],"cyber":[0.393,0.382,0.036,0.352],"forge":[0.395,0.392,0.036,0.321],"void":[0.39,0.388,0.036,0.289],"ice":[0.39,0.375,0.036,0.303],"dune":[0.381,0.358,0.034,0.243],"peach":[0.441,0.453,0.043,0.579],"reef":[0.433,0.414,0.042,0.451],"ironflower":[0.388,0.367,0.035,0.341]},
+ lacquer:{"silver":[0.426,0.444,0.04,0.23],"ink":[0.446,0.422,0.043,0.856],"glass":[0.42,0.415,0.039,0.244],"tide":[0.401,0.401,0.036,0.251],"cyber":[0.396,0.379,0.036,0.338],"forge":[0.4,0.392,0.036,0.307],"void":[0.404,0.397,0.037,0.276],"ice":[0.387,0.367,0.034,0.289],"dune":[0.393,0.365,0.035,0.256],"peach":[0.446,0.453,0.043,0.593],"reef":[0.435,0.411,0.041,0.465],"ironflower":[0.383,0.357,0.034,0.327]},
+ tide:{"silver":[0.412,0.43,0.038,0.251],"ink":[0.446,0.422,0.043,0.835],"glass":[0.401,0.395,0.036,0.237],"lacquer":[0.401,0.401,0.036,0.251],"cyber":[0.403,0.386,0.037,0.359],"forge":[0.399,0.39,0.036,0.328],"void":[0.399,0.392,0.036,0.296],"ice":[0.392,0.371,0.035,0.31],"dune":[0.386,0.358,0.034,0.236],"peach":[0.446,0.453,0.043,0.572],"reef":[0.436,0.412,0.042,0.444],"ironflower":[0.391,0.365,0.035,0.348]},
+ cyber:{"silver":[0.385,0.42,0.037,0.338],"ink":[0.429,0.422,0.043,0.89],"glass":[0.382,0.393,0.036,0.352],"lacquer":[0.379,0.396,0.036,0.338],"tide":[0.386,0.403,0.037,0.359],"forge":[0.368,0.376,0.034,0.261],"void":[0.363,0.373,0.033,0.293],"ice":[0.367,0.363,0.034,0.279],"dune":[0.378,0.367,0.036,0.365],"peach":[0.429,0.453,0.043,0.701],"reef":[0.429,0.422,0.043,0.574],"ironflower":[0.353,0.344,0.032,0.241]},
+ forge:{"silver":[0.403,0.429,0.038,0.307],"ink":[0.438,0.422,0.043,0.89],"glass":[0.392,0.395,0.036,0.321],"lacquer":[0.392,0.4,0.036,0.307],"tide":[0.39,0.399,0.036,0.328],"cyber":[0.376,0.368,0.034,0.261],"void":[0.386,0.387,0.035,0.262],"ice":[0.356,0.344,0.031,0.248],"dune":[0.371,0.351,0.033,0.334],"peach":[0.438,0.453,0.043,0.67],"reef":[0.438,0.422,0.043,0.542],"ironflower":[0.353,0.335,0.031,0.25]},
+ void:{"silver":[0.396,0.421,0.037,0.276],"ink":[0.439,0.422,0.043,0.89],"glass":[0.388,0.39,0.036,0.289],"lacquer":[0.397,0.404,0.037,0.276],"tide":[0.392,0.399,0.036,0.296],"cyber":[0.373,0.363,0.033,0.293],"forge":[0.387,0.386,0.035,0.262],"ice":[0.386,0.372,0.035,0.244],"dune":[0.385,0.364,0.035,0.302],"peach":[0.439,0.453,0.043,0.638],"reef":[0.437,0.42,0.043,0.511],"ironflower":[0.377,0.358,0.034,0.281]},
+ ice:{"silver":[0.385,0.424,0.037,0.289],"ink":[0.426,0.422,0.043,0.89],"glass":[0.375,0.39,0.036,0.303],"lacquer":[0.367,0.387,0.034,0.289],"tide":[0.371,0.392,0.035,0.31],"cyber":[0.363,0.367,0.034,0.279],"forge":[0.344,0.356,0.031,0.248],"void":[0.372,0.386,0.035,0.244],"dune":[0.348,0.34,0.032,0.316],"peach":[0.426,0.453,0.043,0.652],"reef":[0.42,0.416,0.042,0.524],"ironflower":[0.334,0.328,0.03,0.268]},
+ dune:{"silver":[0.372,0.418,0.036,0.256],"ink":[0.418,0.422,0.043,0.83],"glass":[0.358,0.381,0.034,0.243],"lacquer":[0.365,0.393,0.035,0.256],"tide":[0.358,0.386,0.034,0.236],"cyber":[0.367,0.378,0.036,0.365],"forge":[0.351,0.371,0.033,0.334],"void":[0.364,0.385,0.035,0.302],"ice":[0.34,0.348,0.032,0.316],"peach":[0.418,0.453,0.043,0.566],"reef":[0.381,0.385,0.038,0.439],"ironflower":[0.347,0.349,0.033,0.353]},
+ peach:{"silver":[0.453,0.464,0.043,0.593],"ink":[0.452,0.421,0.043,0.494],"glass":[0.453,0.441,0.043,0.579],"lacquer":[0.453,0.446,0.043,0.593],"tide":[0.453,0.446,0.043,0.572],"cyber":[0.453,0.429,0.043,0.701],"forge":[0.453,0.438,0.043,0.67],"void":[0.453,0.439,0.043,0.638],"ice":[0.453,0.426,0.043,0.652],"dune":[0.453,0.418,0.043,0.566],"reef":[0.414,0.384,0.037,0.357],"ironflower":[0.453,0.42,0.043,0.69]},
+ reef:{"silver":[0.422,0.464,0.043,0.465],"ink":[0.422,0.422,0.043,0.621],"glass":[0.414,0.433,0.042,0.451],"lacquer":[0.411,0.435,0.041,0.465],"tide":[0.412,0.436,0.042,0.444],"cyber":[0.422,0.429,0.043,0.574],"forge":[0.422,0.438,0.043,0.542],"void":[0.42,0.437,0.043,0.511],"ice":[0.416,0.42,0.042,0.524],"dune":[0.385,0.381,0.038,0.439],"peach":[0.384,0.414,0.037,0.357],"ironflower":[0.422,0.42,0.043,0.562]},
+ ironflower:{"silver":[0.376,0.42,0.037,0.327],"ink":[0.42,0.422,0.043,0.89],"glass":[0.367,0.388,0.035,0.341],"lacquer":[0.357,0.383,0.034,0.327],"tide":[0.365,0.391,0.035,0.348],"cyber":[0.344,0.353,0.032,0.241],"forge":[0.335,0.353,0.031,0.25],"void":[0.358,0.377,0.034,0.281],"ice":[0.328,0.334,0.03,0.268],"dune":[0.349,0.347,0.033,0.353],"peach":[0.42,0.453,0.043,0.69],"reef":[0.42,0.422,0.043,0.562]},
+};
+export function transStyle(from,to){
+ const a=TSTYLE[from]||TSTYLE.silver,b=TSTYLE[to]||TSTYLE.silver;
+ const paper=a[5]==='paper'||b[5]==='paper';
+ const close=a[5]===b[5], gain=close?.91:paper?1.12:1;
+ const profile=TRANSFER[from]?.[to]||[.36,.36,.036,.32];
+ const left=a[0]*gain,right=b[1]*gain;
+ const rgb=h=>new THREE.Vector3((h>>16)/255,((h>>8)&255)/255,(h&255)/255);
+ return {key:from+'-'+to,name:b[6],beats:left+right,center:left/(left+right),
+   profile,tone:rgb(a[4]).lerp(rgb(b[4]),.56),tint:close?.038:paper?.018:.042};
 }
-const TRANS_FRAG = /* glsl */`uniform sampler2D tOld; uniform float uK, uAsp, uRmax, uT, uMode, uDur, uOldInk, uPx; uniform vec2 uC; varying vec2 vUv;
-${NOISE_GLSL}
-float E; vec2 CA;
-float ease(float k) { return k < 0.5 ? 4.0 * k * k * k : 1.0 - pow(-2.0 * k + 2.0, 3.0) * 0.5; }
-float frontR() { return E * (uRmax + 0.5) - 0.24; }
-float nDir(vec2 dir) { return vnoise(dir * 1.9 + vec2(uT * 0.12, 3.0)) * 0.65 + vnoise(dir * 4.6 + 11.0 + uT * 0.2) * 0.35; }
-vec3 oldAt(vec2 q) { return texture2D(tOld, clamp(q / vec2(uAsp, 1.0), 0.001, 0.999)).rgb; }
-// when (in eased progress) the front reaches a point
-float relOf(int m, vec2 q) {
-  if (m == 3) { float yy = q.y + (vnoise(vec2(q.x * 4.0, uT * 0.2)) - 0.5) * 0.18; return (yy + 0.2) / 1.4; }
-  vec2 d = q - CA; float r = length(d); float rr = r + (nDir(d / max(r, 1e-4)) - 0.5) * 0.3 * smoothstep(0.02, 0.45, r); return (rr + 0.24) / (uRmax + 0.5);
+// Four linear samples integrate a 4x4 footprint before decimation.
+const LIGHT_FRAG = /* glsl */`
+uniform sampler2D source;
+uniform vec2 stepUV;
+varying vec2 vUv;
+void main(){
+ vec2 d=stepUV,e=vec2(d.x,-d.y);
+ gl_FragColor=.25*(texture2D(source,vUv+d)+texture2D(source,vUv-d)+
+                    texture2D(source,vUv+e)+texture2D(source,vUv-e));
+}`;
+const TRANS_FRAG = /* glsl */`
+uniform sampler2D tOld,tNew,oldLight,newLight;
+uniform float uK,uCenter,uTint;
+uniform vec4 uProfile;
+uniform vec3 uTone;
+uniform vec2 uPixel;
+varying vec2 vUv;
+const vec3 Y=vec3(.2126,.7152,.0722);
+vec3 lightField(sampler2D tex){
+ vec2 x=vec2(uPixel.x,0.),y=vec2(0.,uPixel.y);
+ vec3 c=texture2D(tex,vUv).rgb*4.;
+ c+=2.*(texture2D(tex,vUv+x).rgb+texture2D(tex,vUv-x).rgb+
+         texture2D(tex,vUv+y).rgb+texture2D(tex,vUv-y).rgb);
+ c+=texture2D(tex,vUv+x+y).rgb+texture2D(tex,vUv+x-y).rgb+
+    texture2D(tex,vUv-x+y).rgb+texture2D(tex,vUv-x-y).rgb;
+ return c/16.;
 }
-// how far a piece has travelled since it lifted off (smooth in where it started, so neighbours travel together)
-vec2 dispOf(int m, vec2 q, float a, float lay) {
-  float s = a * uDur; vec2 d = q - CA; vec2 dir = d / max(length(d), 1e-4);
-  if (m == 1) { float f = 0.75 + 0.5 * vnoise(q * 3.0 + lay * 7.0) + 0.18 * lay;
-    return (dir * 0.3 + vec2(0.42, 0.22)) * s * 0.2 * f + vec2(sin(s * 2.1 + q.y * 9.0 + lay * 2.0), cos(s * 1.7 + q.x * 7.0)) * 0.016 * min(s, 1.0); }
-  if (m == 7) return vec2(sin(s * 2.4 + q.y * 11.0 + lay * 3.0) * 0.018 * min(s, 1.0), (0.05 + 0.02 * lay) * s * (0.8 + 0.4 * vnoise(q * 4.0)) + 0.018 * s * s) + dir * 0.015 * s;
-  float hg = 0.16 + 0.6 * vnoise(q * 2.6 + lay * 5.0);
-  return vec2(sin(s * 1.5 + q.x * 13.0) * 0.01 * min(s, 1.0), hg * (1.0 - exp(-s * 1.3)));
-}
-vec4 shape(int m, vec2 d, float cs, float s, float h2, float h3, float h4, vec3 oc) {
-  if (m == 1) {
-    float m1 = smoothstep(0.0, 0.55, s), sz = cs * (0.3 + 0.16 * h3);
-    float th = h2 * 6.2832 + s * (1.0 + 1.6 * h4) * (h3 > 0.5 ? 1.0 : -1.0), c = cos(th), sn = sin(th);
-    vec2 l = vec2(c * d.x - sn * d.y, sn * d.x + c * d.y) / sz; float aa = 1.5 * uPx / sz;
-    if (dot(l, l) > 2.0) return vec4(0.0);
-    vec2 lb = l * vec2(1.0, 1.9) * 1.5;                                                 // a small splash of wash, drawn out along its path, ragged
-    float db = length(lb) * (0.75 + 0.55 * vnoise(lb * 2.2 + h4 * 50.0) + 0.2 * vnoise(lb * 6.0 + h2 * 30.0));
-    float ab = smoothstep(0.8 + aa, 0.45 - aa, db) * 0.7;
-    float fl = max(0.22, abs(cos(s * 2.6 + h2 * 9.0)));                                 // a petal turning over in the air
-    vec2 pl = vec2(l.x, l.y / fl);
-    float w = 0.46 * sqrt(max(0.0, 1.0 - pl.x * pl.x)) * (0.5 + 0.5 * smoothstep(-1.0, 0.6, pl.x));
-    float ap = smoothstep(aa, -aa, abs(pl.y) - w) * smoothstep(0.13, 0.13 + 2.0 * aa, length(vec2(pl.x - 0.98, pl.y)));   // notched at the tip
-    vec3 petal = mix(vec3(0.92, 0.6, 0.69), vec3(1.0, 0.87, 0.9), smoothstep(-0.9, 0.5, pl.x)) * (0.93 + 0.07 * h4) * (0.88 + 0.12 * fl);
-    vec3 st = mix(oc, vec3(0.2, 0.2, 0.22), uOldInk * 0.6);
-    return vec4(mix(st, petal, m1), 1.0) * mix(ab, ap, m1) * 0.95;
-  }
-  if (m == 7) {
-    float sz = (1.0 + 1.4 * h3) * uPx * 1.6 * (1.0 - 0.4 * clamp(s / uDur, 0.0, 1.0)), dd = length(d) / sz;
-    if (dd > 4.0) return vec4(0.0);
-    vec3 col = mix(vec3(1.0, 0.72, 0.32), vec3(0.92, 0.3, 0.08), clamp(s / uDur * 1.3, 0.0, 1.0));
-    return vec4(col, 1.0) * exp(-dd * dd) * (0.55 + 0.45 * sin(s * 17.0 + h2 * 30.0)) * 0.9;
-  }
-  float m3 = smoothstep(0.4, 1.8, s), sz = mix(1.9 + 1.7 * h3, 0.8 + 0.7 * h3, m3) * uPx, dd = length(d) / sz;
-  if (dd > 9.0) return vec4(0.0);
-  float tw = mix(0.75 + 0.25 * sin(s * 9.0 + h2 * 40.0), 0.6 + 0.4 * sin(s * (5.0 + 4.0 * h4) + h2 * 40.0), m3);   // a grain glints as it turns; a star twinkles
-  float al = min(1.0, (exp(-dd * dd) + 0.22 * exp(-dd * dd / 9.0)) * tw);
-  vec3 grain = min(vec3(1.0), oc * 1.6 + vec3(0.16, 0.11, 0.04));                      // sunlit sand: brighter than the dune it leaves
-  return vec4(mix(grain, vec3(0.86, 0.91, 1.0), m3), 1.0) * al;
-}
-vec4 parts(int m, vec2 P) {
-  vec4 acc = vec4(0.0);
-  for (int L = 0; L < 3; L++) {
-    float lay = float(L);
-    float cs = m == 1 ? 0.078 - 0.016 * lay : m == 7 ? 0.04 - 0.006 * lay : 0.024 - 0.0045 * lay;
-    float prob = m == 1 ? 0.28 : m == 7 ? 0.3 : 0.45;
-    vec2 q = P;                                                                          // where did a piece now at P start?
-    for (int it = 0; it < 3; it++) { float ag = max(0.0, E - relOf(m, q)); q = P - dispOf(m, q, ag, lay); }
-    vec2 base = floor(q / cs);
-    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-      vec2 cid = base + vec2(float(i), float(j)), sv = cid + lay * vec2(57.0, 113.0);
-      float h1 = hash(sv), h2 = hash(sv + 17.3), h3 = hash(sv + 41.1), h4 = hash(sv + 73.7);
-      if (h1 > prob) continue;
-      vec2 cc = (cid + 0.5 + (vec2(h2, h3) - 0.5) * 0.7) * cs;
-      if (length(cc - CA) < 0.12) continue;                                              // the membrane itself never comes apart
-      float ag = E - relOf(m, cc); if (ag <= 0.0) continue;
-      vec2 pos = cc + dispOf(m, cc, ag, lay);
-      vec4 pc = shape(m, P - pos, cs, ag * uDur, h2, h3, h4, oldAt(cc));
-      pc *= smoothstep(0.0, 0.02, ag) * (1.0 - smoothstep(0.84, 1.0, uK)) * smoothstep(0.05, 0.16, length(pos - CA));
-      acc = pc + acc * (1.0 - pc.a);
-    }
-  }
-  return acc;
-}
-void main() {
-  E = ease(uK); CA = uC * vec2(uAsp, 1.0);
-  int m = int(uMode + 0.5);
-  vec2 P = vUv * vec2(uAsp, 1.0), da = P - CA; float r = length(da); vec2 dir = da / max(r, 1e-4);
-  float a = 1.0, front = frontR(); vec2 uvo = vUv; vec4 rim = vec4(0.0); vec3 tint = vec3(1.0); float darken = 0.0; vec3 dcol = vec3(0.0);
-  if (m == 0) {                                                                          // 吹散
-    float bell = sin(3.14159 * uK);
-    float n = fbm(dir * 1.7 + vec2(uT * 0.12, 3.0 - uT * 0.05)) * 0.7 + fbm(dir * 4.3 + 11.0 + uT * 0.2) * 0.3;
-    float rr = r + (n - 0.5) * 0.4 * (0.3 + 0.7 * bell) + (vnoise(P * 120.0) - 0.5) * 0.03;
-    a = smoothstep(front - 0.004, front + 0.026, rr);
-    float push = exp(-pow((rr - front) / 0.08, 2.0)) * 0.014 * bell; uvo = vUv - dir / vec2(uAsp, 1.0) * push;
-  } else if (m == 1 || m == 7) {                                                         // 化作花瓣 / 余烬燃尽: a torn edge, pieces lifting off it
-    float rr = r + (nDir(dir) - 0.5) * 0.3 * smoothstep(0.02, 0.45, r) + (vnoise(P * 70.0) - 0.5) * 0.012;
-    if (m == 1) { a = smoothstep(front - 0.004, front + 0.03, rr);
-      darken = exp(-pow((rr - front - 0.03) / 0.028, 2.0)) * (0.1 + 0.3 * uOldInk); dcol = vec3(0.08, 0.08, 0.1); }
-    else { rr += (fbm3(P * 9.0) - 0.5) * 0.05; a = smoothstep(front - 0.003, front + 0.006, rr);
-      darken = exp(-pow((rr - front - 0.02) / 0.025, 2.0)) * 0.85; dcol = vec3(0.03, 0.015, 0.01);   // charred just beyond the edge
-      float g = exp(-pow((rr - front - 0.002) / 0.0045, 2.0)) * (0.55 + 0.45 * vnoise(P * 50.0 + uT * 3.0)) * 0.85;
-      rim = vec4(vec3(1.0, 0.5, 0.15) * g, g); }
-  } else if (m == 2 || m == 4 || m == 8) {                                               // a water line crossing the frame
-    float wave = m == 8 ? 0.024 * sin(P.x * 7.0 + uT * 1.6) + 0.012 * sin(P.x * 17.0 - uT * 2.3)
-                        : 0.01 * sin(P.x * 16.0 + uT * 2.6) + 0.006 * sin(P.x * 37.0 - uT * 3.9) + (vnoise(vec2(P.x * 6.0, uT * 0.8)) - 0.5) * 0.02;
-    float yw = (m == 2 ? 1.12 - E * 1.3 : -0.15 + E * 1.32) + wave, dy = vUv.y - yw;
-    if (m == 2) {                                                                        // rising out: the old (under water) world below the line
-      a = smoothstep(0.003, -0.003, dy);
-      float under = exp(min(dy, 0.0) / 0.05);
-      uvo.y += 0.01 * under * sin(P.x * 30.0 + uT * 4.0);                                // refracted just under the surface
-      tint = vec3(1.0) + vec3(0.18, 0.24, 0.26) * exp(min(dy, 0.0) / 0.03);              // the underside of the surface catching light
-    } else {                                                                             // sinking in / a wave: the new world below the line
-      a = smoothstep(-0.003, 0.003, dy);
-      if (m == 8) { float band = exp(min(dy, 0.0) / 0.02) * step(dy, 0.0);
-        float lace = smoothstep(0.52, 0.72, fbm3(vec2(P.x * 22.0, vUv.y * 40.0) + uT * 0.6)) * band * 0.55;
-        rim = vec4(vec3(0.92, 0.96, 1.0) * lace, lace); }
-    }
-    float ln = exp(-pow(dy / 0.0025, 2.0)) * (m == 8 ? 0.45 : 0.5);
-    vec3 lc = m == 8 ? vec3(0.92, 0.96, 1.0) : vec3(0.82, 0.94, 1.0) * 0.75;
-    rim = vec4(lc * ln, ln) + rim * (1.0 - ln);
-  } else if (m == 3) {                                                                   // 升空成星: the front climbs from the bottom
-    float yy = vUv.y + (vnoise(vec2(P.x * 4.0, uT * 0.2)) - 0.5) * 0.18 + (vnoise(P * 30.0) - 0.5) * 0.02, yF = E * 1.4 - 0.2;
-    a = smoothstep(yF - 0.004, yF + 0.02, yy);
-    tint = vec3(1.0 + 0.25 * exp(-pow((yy - yF - 0.02) / 0.02, 2.0)));
-  } else if (m == 5) {                                                                   // 墨色晕开
-    float rr = r + (fbm3(dir * 2.0 + uT * 0.08) - 0.5) * 0.35 * smoothstep(0.02, 0.45, r) + (fbm3(P * 14.0) - 0.5) * 0.06 + (vnoise(P * 60.0) - 0.5) * 0.015;
-    a = smoothstep(front - 0.002, front + 0.012 + 0.01 * vnoise(P * 140.0), rr);          // a fibrous edge, like paper taking up the water
-    float e = exp(-pow((rr - front + 0.005) / 0.006, 2.0)) * 0.42 + smoothstep(front - 0.07, front, rr) * step(rr, front) * 0.1;   // pigment gathers at the wet edge
-    rim = vec4(vec3(0.12, 0.12, 0.14) * e, e);
-  } else if (m == 6) {                                                                   // 冰霜蔓延
-    // ice ferns: ridged noise in the plane of the picture, so the front grows along branching veins
-    float f1 = 1.0 - abs(vnoise(P * 6.0 + 3.0) * 2.0 - 1.0), f2 = 1.0 - abs(vnoise(P * 17.0 + 7.0) * 2.0 - 1.0), f3 = 1.0 - abs(vnoise(P * 45.0 + 1.0) * 2.0 - 1.0);
-    float rr = r - (0.075 * f1 * f1 * f1 * f1 + 0.035 * f2 * f2 * f2 * f2 + 0.012 * f3 * f3) * smoothstep(0.02, 0.3, r);
-    a = smoothstep(front - 0.003, front + 0.012, rr);
-    float band = smoothstep(front + 0.06, front, rr) * a;
-    float cry = 1.0 - abs(vnoise(P * 70.0) * 2.0 - 1.0); cry = cry * cry; cry = cry * cry * cry;
-    float f = band * (0.16 + 0.42 * cry);
-    rim = vec4(vec3(0.88, 0.96, 1.0) * f, f);
-    tint = mix(vec3(1.0), vec3(0.85, 0.97, 1.12), band);
-  } else {                                                                               // 霓虹碎块
-    vec2 big = floor(P / 0.08); float bs = hash(big + 3.1) > 0.55 ? 0.04 : 0.08;
-    vec2 bid = floor(P / bs), bc = (bid + 0.5) * bs; float hb = hash(bid * 1.37 + bs * 100.0);
-    float rel = (length(bc - CA) + 0.24 + (hb - 0.5) * 0.35) / (uRmax + 0.5), ag = E - rel;
-    a = 1.0 - step(0.0, ag);
-    float pre = clamp(1.0 - (rel - E) / 0.08, 0.0, 1.0) * (1.0 - step(0.0, ag));
-    uvo.x += (hash(vec2(floor(vUv.y * 90.0), floor(uT * 8.0))) - 0.5) * 0.02 * pre * pre;
-    vec2 lp = fract(P / bs); float ed = min(min(lp.x, 1.0 - lp.x), min(lp.y, 1.0 - lp.y)) * bs;
-    float e = (1.0 - smoothstep(0.0, uPx * 1.5, ed)) * exp(-max(ag, 0.0) * 25.0) * step(0.0, ag) * 0.45;
-    rim = vec4(vec3(0.4, 1.0, 0.9) * e, e);
-  }
-  vec3 c = texture2D(tOld, clamp(uvo, 0.0, 1.0)).rgb * tint;
-  c = mix(c, c * 0.25 + dcol, darken);
-  vec4 o = vec4(c * a, a);
-  o = rim + o * (1.0 - rim.a);
-  if (m == 1 || m == 3 || m == 7) { vec4 pp = parts(m, P); o = pp + o * (1.0 - pp.a); }
-  gl_FragColor = o; }`;
+void main(){
+ vec3 a=texture2D(tOld,vUv).rgb,b=texture2D(tNew,vUv).rgb;
+ if(uK<=0.){gl_FragColor=vec4(a,1.);return;}
+ if(uK>=1.){gl_FragColor=vec4(b,1.);return;}
+ // Smooth clock with a common slope either side of the beat.
+ float side=uK-uCenter;
+ float span=side<0.?uCenter:1.-uCenter;
+ float z=abs(side)/span;
+ float k=.5+side*(1.+(.5/span-1.)*z*(2.-z));
+ float t=smoothstep(0.,1.,k);
+ vec3 A=lightField(oldLight),B=lightField(newLight);
+ vec3 da=a-A,db=b-B;
+ float la=dot(da,Y),lb=dot(db,Y);
+ // Retain only co-located, same-polarity structure at the handoff.
+ // Disjoint fine edges can never have positive weights simultaneously.
+ float leave=1.-smoothstep(.5-.5*uProfile.x,.5,k);
+ float enter=smoothstep(.5,.5+.5*uProfile.y,k);
+ float sharedGain=(1.-leave-enter)*smoothstep(.0,.05,min(abs(la),abs(lb)));
+ float aligned=sign(la)*max(0.,min(abs(la),sign(la)*lb));
+ vec3 sharedDetail=mix(vec3(aligned),mix(da,db,t),.26*exp(-14.*abs(la-lb)))*step(0.,la*lb);
+ float w=mix(smoothstep(.19,.81,k),t,uProfile.w);
+ // Rebalance exposure early, without outlining the opposite scene.
+ vec3 light=mix(A,B,w);
+ float intensity=dot(light,Y);
+ vec3 c=light+leave*da+enter*db+sharedGain*sharedDetail;
+ vec3 tint=uTone-vec3(dot(uTone,Y));
+ c+=4.*t*(1.-t)*uTint*tint*intensity*(1.-intensity);
+ gl_FragColor=vec4(clamp(c,0.,1.),1.);
+}`;
 
 // ------------------------------------------------------------------ surfaces
 const SURFACE_FRAG = /* glsl */`
@@ -966,8 +1027,18 @@ class InstrumentBody {
   surfacePoint(t, minR = 0) {   // a point on the surface, more likely where it moves most
     const NS = this.NS, nr = this.rings.length;
     for (let tries = 0; tries < 8; tries++) {
-      const i = Math.floor(minR * (nr - 1) + Math.random() * (nr - minR * (nr - 1))), j = Math.floor(Math.random() * NS), v = Math.min(nr - 1, i) * (NS + 1) + j;
-      if (Math.random() < Math.min(1, this.env[v] * 2 + 0.05)) return new THREE.Vector3(this.pos[v * 3], this.pos[v * 3 + 1], this.pos[v * 3 + 2]);
+      const i = Math.floor(minR * (nr - 1) + particleRandom() * (nr - minR * (nr - 1))), j = Math.floor(particleRandom() * NS), v = Math.min(nr - 1, i) * (NS + 1) + j;
+      if(this.tickFrame!=null){
+        let h=0,env=0;
+        for(let k=0;k<this.K;k++){
+          const m=this.src.amp[this.tickFrame*this.K+k]*this.shape[k*this.nv+v];
+          env+=Math.abs(m);h+=m*Math.cos(this.wvis[k]*t+k*1.7);
+        }
+        if(particleRandom()>=Math.min(1,env*2+.05))continue;
+        const r=this.r0+this.rings[i]*(this.r1-this.r0),ph=j*2*Math.PI/NS,L=this.L;
+        return L.c.clone().addScaledVector(L.ex,r*Math.cos(ph)).addScaledVector(L.ey,r*Math.sin(ph)).addScaledVector(L.n,h*this.H+this.base[i]);
+      }
+      if (particleRandom() < Math.min(1, this.env[v] * 2 + 0.05)) return new THREE.Vector3(this.pos[v * 3], this.pos[v * 3 + 1], this.pos[v * 3 + 2]);
     }
     return this.L ? this.L.c.clone() : new THREE.Vector3();
   }
@@ -979,7 +1050,7 @@ class InstrumentBody {
       const n = poisson(rise * 260 * calm * ((t - t0) * 60));
       for (let i = 0; i < n; i++) {
         const o = this.surfacePoint(t);
-        st.dotPool.push({ birth: now, life: 1.6 + Math.random() * 1.4, kind: 1, mix: Math.random(), o, v: up.clone().multiplyScalar(1.6 + 2.4 * Math.random()).addScaledVector(fr.tan, 0.3 + 0.6 * Math.random()) });
+        st.dotPool.push({ birth: now, life: 1.6 + particleRandom() * 1.4, kind: 1, mix: particleRandom(), o, v: up.clone().multiplyScalar(1.6 + 2.4 * particleRandom()).addScaledVector(fr.tan, 0.3 + 0.6 * particleRandom()) });
       }
       return;
     }
@@ -990,8 +1061,8 @@ class InstrumentBody {
       const s = strikes[si].s, n = Math.round((50 + 200 * s) * calm);
       for (let i = 0; i < n; i++) {
         const o = this.surfacePoint(t, 0.4), radial = o.clone().sub(this.L.c); radial.addScaledVector(up, -radial.dot(up)).normalize();
-        (i % 4 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.0 + Math.random() * 1.3, kind: 1, mix: 0.6 + 0.4 * Math.random(), o,
-          v: radial.multiplyScalar(1.5 + 3.5 * s * Math.random()).addScaledVector(up, 0.3 + Math.random() * 1.2).addScaledVector(fr.tan, 0.5) });
+        (i % 4 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.0 + particleRandom() * 1.3, kind: 1, mix: 0.6 + 0.4 * particleRandom(), o,
+          v: radial.multiplyScalar(1.5 + 3.5 * s * particleRandom()).addScaledVector(up, 0.3 + particleRandom() * 1.2).addScaledVector(fr.tan, 0.5) });
       }
       si++;
     }
@@ -1000,7 +1071,7 @@ class InstrumentBody {
     const nm = poisson(shimmer * 260 * calm * (t - t0));
     for (let i = 0; i < nm; i++) {
       const o = this.surfacePoint(t, 0.2);
-      st.dotPool.push({ birth: now, life: 0.5 + Math.random() * 0.7, kind: 1, mix: 0.95, o, v: up.clone().multiplyScalar(0.3 + Math.random() * 0.8) });
+      st.dotPool.push({ birth: now, life: 0.5 + particleRandom() * 0.7, kind: 1, mix: 0.95, o, v: up.clone().multiplyScalar(0.3 + particleRandom() * 0.8) });
     }
   }
 }
@@ -1069,8 +1140,17 @@ class ChordStrings {
   stringPoint(f) {
     const sim = this.src, S = this.S;
     for (let tries = 0; tries < 10; tries++) {
-      const si = Math.floor(Math.random() * S), w = sim.strAmp[f * S + si] / sim.dispMax;
-      if (Math.random() < w * 1.5) { const i = 2 + Math.floor(Math.random() * (this.NP - 4)), o = (si * this.NP + i) * 3; return new THREE.Vector3(this.P[o], this.P[o + 1], this.P[o + 2]); }
+      const si = Math.floor(particleRandom() * S), w = sim.strAmp[f * S + si] / sim.dispMax;
+      if (particleRandom() < w * 1.5) { const i = 2 + Math.floor(particleRandom() * (this.NP - 4)), o = (si * this.NP + i) * 3;
+        if(this.tickPose){
+          const {fr,t}=this.tickPose,d=this.off[si],h=this.half[si],s=-h+2*h*i/(this.NP-1);
+          const x=d*this.nrm[0]+s*this.u[0],z=d*this.nrm[1]+s*this.u[1];
+          let y=0,above=0;
+          for(let j=0;j<S;j++)if(sim.strAmp[f*S+j]>sim.strAmp[f*S+si])above++;
+          for(let n=0;n<this.Hn;n++)y+=Math.cos((n+1)*(this.wv[si]*t+si*2.399))*sim.amp[(f*S+si)*this.Hn+n]*this.sinTab[n*this.NP+i]/(1+.45*n);
+          return this.stage.diskPoint(fr,t,Math.min(.999,Math.hypot(x,z)),Math.atan2(z,x),this.lift+y*.4*(above<6?1:.3)/sim.dispMax);
+        }
+        return new THREE.Vector3(this.P[o], this.P[o + 1], this.P[o + 2]); }
     }
     return null;
   }
@@ -1081,8 +1161,8 @@ class ChordStrings {
     while (oi < tr.onsets.length && tr.onsets[oi].t <= t) {
       const s = tr.onsets[oi].s, n = Math.round((20 + 60 * s) * calm * (0.5 + 0.7 * pulse));
       for (let i = 0; i < n; i++) { const o = this.stringPoint(f); if (!o) break;
-        (i % 4 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.2 + Math.random() * 1.6, kind: 1, mix: Math.random(), o,
-          v: up.clone().multiplyScalar(0.6 + Math.random() * 1.6).addScaledVector(fr.tan, 0.2 + Math.random() * 0.9) }); }
+        (i % 4 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.2 + particleRandom() * 1.6, kind: 1, mix: particleRandom(), o,
+          v: up.clone().multiplyScalar(0.6 + particleRandom() * 1.6).addScaledVector(fr.tan, 0.2 + particleRandom() * 0.9) }); }
       oi++;
     }
     this.oi = oi;
@@ -1090,7 +1170,7 @@ class ChordStrings {
     const ring = Math.min(1, sim.total[f] / (sim.dispMax * 4));
     const nm = poisson(ring * 55 * calm * (1.4 - 0.8 * pulse) * (t - t0));
     for (let i = 0; i < nm; i++) { const o = this.stringPoint(f); if (!o) break;
-      st.dotPool.push({ birth: now, life: 1.2 + Math.random() * 1.4, kind: 1, mix: 0.8, o, v: up.clone().multiplyScalar(0.15 + Math.random() * 0.4).addScaledVector(fr.tan, 0.2) }); }
+      st.dotPool.push({ birth: now, life: 1.2 + particleRandom() * 1.4, kind: 1, mix: 0.8, o, v: up.clone().multiplyScalar(0.15 + particleRandom() * 0.4).addScaledVector(fr.tan, 0.2) }); }
   }
 }
 
@@ -1172,10 +1252,10 @@ class BreathRing {
     let burst = 0; while (oi < tr.onsets.length && tr.onsets[oi].t <= t) { burst += Math.round((16 + 44 * tr.onsets[oi].s) * calm); oi++; }
     this.oi = oi;
     for (let i = 0; i < n0 + burst; i++) {
-      const th = Math.random() * 2 * Math.PI, rr = this.rv * Math.sqrt(Math.random());
+      const th = particleRandom() * 2 * Math.PI, rr = this.rv * Math.sqrt(particleRandom());
       const o = open.clone().addScaledVector(er, Math.cos(th) * rr).addScaledVector(fr.up, Math.sin(th) * rr);
-      (i < n0 || i % 5 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.2 + Math.random() * 1.4, kind: 1, mix: Math.random(), o,
-        v: et.clone().multiplyScalar(0.8 + Math.random() * (i < n0 ? 1.2 : 2.8)).addScaledVector(fr.tan, 0.6).addScaledVector(fr.up, (Math.random() - 0.3) * 0.7) });
+      (i < n0 || i % 5 ? st.dotPool : st.trailPool).push({ birth: now, life: 1.2 + particleRandom() * 1.4, kind: 1, mix: particleRandom(), o,
+        v: et.clone().multiplyScalar(0.8 + particleRandom() * (i < n0 ? 1.2 : 2.8)).addScaledVector(fr.tan, 0.6).addScaledVector(fr.up, (particleRandom() - 0.3) * 0.7) });
     }
   }
 }
@@ -1430,7 +1510,7 @@ ${PATHFIELD_GLSL}
 ${MOTION_GLSL}
 attribute vec2 aCorner;
 uniform float uSize, uBeat, uDustA, uBurstA, uFocusD, uAper, uShut, uNeedle;
-varying vec2 vUv; varying float vA, vMix, vSeed, vH, vDepth, vBok, vNd, vL;
+varying vec2 vSurface; varying vec2 vUv; varying float vA, vMix, vSeed, vH, vDepth, vBok, vNd, vL;
 void main() {
   float age = uTime - (aP1.y > 0.5 ? uLag : 0.0) - aP0.x, life = aP1.x;
   if (age < 0.0 || age > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
@@ -1466,12 +1546,14 @@ void main() {
   c.xy += off * 2.0 / uRes * c.w;
   gl_Position = c;
   vUv = aCorner; vMix = aP1.w; vSeed = aP0.w; vH = gH; vDepth = c.w;
+  vSurface=vec2(step(.5,aP1.y)*(1.-vBok),age);
   float l = age / life; vL = l;
-  vA = smoothstep(0.0, 0.05, age) * pow(1.0 - l, 1.2) * vis * smoothstep(0.5, 2.0, c.w) * (1.0 + flash) / (blot * blot * 0.6 + 0.4);
+  vA = shellGain(age)*smoothstep(0.0, 0.05, age) * pow(1.0 - l, 1.2) * vis * smoothstep(0.5, 2.0, c.w) * (1.0 + flash) / (blot * blot * 0.6 + 0.4);
 }`;
 const HEAD_FRAG = /* glsl */`
+uniform float uStill;
 uniform vec3 uColA, uColB, uFogColor; uniform vec2 uFog; uniform float uShape, uAdd, uEnergy, uGain, uHeat;
-varying vec2 vUv; varying float vA, vMix, vSeed, vH, vDepth, vBok, vNd, vL;
+varying vec2 vSurface; varying vec2 vUv; varying float vA, vMix, vSeed, vH, vDepth, vBok, vNd, vL;
 ${NOISE_GLSL}
 ${BB_GLSL}
 void main() {
@@ -1493,6 +1575,51 @@ void main() {
   float shade = 0.78 + 0.5 * clamp(vH * 2.0, -0.45, 0.45);        // same light as the surface: crests brighter
   vec3 col = mix(uColA, uColB, vMix) * shade * uGain;
   if (uHeat > 0.5) { float T = mix(2900.0, 950.0, pow(vL, 0.6)) * (0.9 + 0.2 * vSeed); col = bbody(T) * clamp(pow(T / 1700.0, 4.0), 0.05, 1.2) * uGain; }   // a spark cools as it flies: white, yellow, orange, red, out
+  // Apply material detail only to released, in-focus grains. Never tint the membrane.
+  float surface=vSurface.x;
+  float phase=vSeed*31.4+vSurface.y*(1.-uStill)*(2.1+vSeed*2.4);
+  float glint=pow(max(0.,cos(phase)),8.);
+  float core=1.-smoothstep(.06,.68,d);
+  vec3 baseGrain=col;
+  float weight=1.;
+  #if GRAIN_ID == 0
+    weight=.88+.24*core+.22*glint*core;
+  #elif GRAIN_ID == 1
+    weight=.84+.31*smoothstep(.34,.78,d);
+    col*=1.-.23*smoothstep(.35,.82,d);
+  #elif GRAIN_ID == 2
+    float facet=smoothstep(-.06,.07,vUv.x*cos(phase)+vUv.y*sin(phase));
+    col*=mix(vec3(.84,.94,1.06),vec3(1.06,.99,.9),facet);
+    weight=.94+.38*glint*facet;
+  #elif GRAIN_ID == 3
+    weight=.72+.31*abs(cos(phase))+.34*glint;
+    col=mix(col,vec3(dot(col,vec3(.3,.6,.1))),.23*glint);
+  #elif GRAIN_ID == 4
+    float spec=1.-smoothstep(.05,.43,length(vUv-vec2(-.29,.28)));
+    weight=.69+.32*smoothstep(.24,.78,d)+.77*spec;
+  #elif GRAIN_ID == 5
+    weight=.89+.35*smoothstep(-.5,.46,vUv.x);
+  #elif GRAIN_ID == 6
+    col*=mix(vec3(1.06,.99,.91),vec3(.88,.64,.47),smoothstep(.12,.79,vL));
+    weight=.85+.27*core;
+  #elif GRAIN_ID == 7
+    weight=.84+.33*core+.24*glint;
+  #elif GRAIN_ID == 8
+    weight=.84+.16*core+.42*glint*(1.-abs(vUv.y));
+    col=mix(col,vec3(dot(col,vec3(.25,.64,.11))),glint*.45);
+  #elif GRAIN_ID == 9
+    weight=.76+.34*(.5+.5*vUv.y)+.14*glint;
+  #elif GRAIN_ID == 10
+    col*=1.+.17*(vUv.x*cos(phase)+vUv.y*sin(phase));
+    weight=.84+.16*abs(cos(phase))+.12*core;
+  #elif GRAIN_ID == 11
+    weight=(.86+.18*cos(phase*.57))*(.89+.32*core);
+  #else
+    col*=mix(vec3(1.,1.04,.98),vec3(1.,.61,.37),smoothstep(.09,.61,vL));
+    weight=.94+.32*glint*(1.-vL);
+  #endif
+  a*=mix(1.,weight,surface);
+  col=mix(baseGrain,col,surface);
   float f = smoothstep(uFog.x, uFog.y, vDepth), alpha = a * vA;
   if (uAdd > 0.5) col *= 1.0 - f; else { col = mix(col, uFogColor, f); alpha *= 1.0 - 0.7 * f; }
   if (alpha < 0.02 || any(isnan(col)) || isnan(alpha)) discard;
@@ -1509,12 +1636,14 @@ void main() {
   float age = uTime - (aP1.y > 0.5 ? uLag : 0.0) - aP0.x, life = aP1.x;
   if (age < 0.0 || age - SEG_F * uTrailDt > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }   // whole line hidden
   // points of the line outside the particle's lifetime collapse onto its ends (zero width), never off-screen
-  float rawTau = age - aK * uTrailDt;
+  float k=aK/uSeg;
+  float along=mix(k,k*(.54+.46*k),step(.5,aP1.y));
+  float rawTau = age - along*uSeg*uTrailDt;
   float tau = clamp(rawTau, 0.0, life);
   float inside = step(0.0, rawTau) * step(rawTau, life);
   float e = uTrailDt * 0.5;
   vec3 p = motion(tau); float h = gH;
-  vec3 pa = motion(max(tau - e, 0.0)), pb = motion(min(tau + e, age));
+  vec3 pa = motion(max(tau - e, 0.0)), pb = motion(min(tau + e, min(age,life)));
   mat4 vp = projectionMatrix * viewMatrix;
   vec4 c = vp * vec4(p, 1.0), ca = vp * vec4(pa, 1.0), cb = vp * vec4(pb, 1.0);
   float wRaw = c.w;
@@ -1522,15 +1651,15 @@ void main() {
   vec2 dir = (cb.xy / cb.w - ca.xy / ca.w) * uRes; float dl = length(dir);
   dir = dl > 1e-5 ? dir / dl : vec2(1.0, 0.0);
   vec2 n = vec2(-dir.y, dir.x);
-  float u = aK / uSeg;
-  float taper = pow(1.0 - u, 1.35);                      // thick near the particle, a fine natural end
+  float u = along;
+  float taper = pow(max(0.,1.-u),mix(1.35,uGrainProfile.z,step(.5,aP1.y)));                      // thick near the particle, a fine natural end
   float wpx = uWidth * taper * pxPerWorld(c);
   float vis = smoothstep(0.15, 0.8, wpx);
   wpx = clamp(wpx, 0.7, 5.0) * inside;
   c.xy += n * aSide * wpx / uRes * c.w;
   gl_Position = c;
   vEdge = aSide; vU = u; vMix = aP1.w; vSeed = aP0.w; vH = h; vDepth = c.w;
-  vA = smoothstep(0.0, 0.05, tau) * pow(1.0 - tau / life, 1.2) * (1.0 - u) * vis * inside * smoothstep(0.6, 2.5, wRaw);
+  vA = shellGain(tau)*smoothstep(0.0, 0.05, tau) * pow(1.0 - tau / life, 1.2) * (1.0 - u) * vis * inside * smoothstep(0.6, 2.5, wRaw);
 }`;
 const TRAIL_FRAG = /* glsl */`
 uniform vec3 uColA, uColB, uFogColor; uniform vec2 uFog; uniform float uAdd, uShape, uGain, uLineGain;
@@ -1627,7 +1756,14 @@ void main() {
 
 const SKY_VERT = /* glsl */`varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SKY_FRAG = /* glsl */`
-uniform vec3 uTop, uHorizon, uBottom, uMoonDir, uAurA, uAurB; uniform float uMountains, uMoon, uAurora, uTime, uEnergy, uCirrus, uNeb;
+float regolith(vec2 uv, float count) {
+  vec2 p=uv*count, id=floor(p), f=fract(p)-0.5;
+  vec3 h=fract(sin(vec3(dot(id,vec2(54.27,113.9)),dot(id,vec2(131.1,9.7)),dot(id,vec2(71.03,51.8))))*43758.54);
+  vec2 q=(f-0.36*(h.xy-0.5))/(0.07+0.24*h.z);
+  float r=length(q);
+  return (exp(-58.0*(r-0.85)*(r-0.85))*0.62-0.7*exp(-3.0*r*r))*(q.x-q.y+0.22);
+}
+uniform float uWorld; uniform vec3 uTop, uHorizon, uBottom, uMoonDir, uAurA, uAurB; uniform float uMountains, uMoon, uAurora, uTime, uEnergy, uCirrus, uNeb;
 varying vec3 vDir;
 ${NOISE_GLSL}
 ${DUSK_GLSL}
@@ -1671,13 +1807,69 @@ void main() {
     float neb = uNeb > 0.0 && y > 0.03 && y < 0.9 ? smoothstep(0.42, 0.82, mix(fbm(vec2(az2 * 1.7 + 9.0, y * 4.5) + vec2(fbm(vec2(az2 * 5.0, y * 12.0)) * 0.8, 0.0)), fbm(vec2(az * 1.7 + 9.0, y * 4.5) + vec2(fbm(vec2(az * 5.0, y * 12.0)) * 0.8, 0.0)), wS)) : 0.0;   // a violet glow of high haze, lit by the city and the moon
     col += uNeb * vec3(0.28, 0.12, 0.30) * neb * smoothstep(0.03, 0.25, y) * smoothstep(0.9, 0.3, y) * (0.18 + 0.25 * md);
   }
+  // Twilight scattering at the horizon. World-space coordinates keep the light fixed on turns.
+  vec3 dir=normalize(vDir);
+  float alt=max(0.0,dir.y);
+  if(uWorld==8.0 && dir.y>0.0){
+    // View through three folded, translucent auroral sheets. A thin bright lower
+    // border fades upwards into slower purple rays. The stars remain visible.
+    for(int j=0;j<3;j++){
+      float l=float(j);
+      vec2 q=dir.xz*(2.2+l*0.63)+vec2(8.0*l,uTime*.018);
+      float fold=fbm(q+0.21*fbm(q*2.21));
+      float bottom=.115+l*.068+.19*fold+.042*sin(q.x*3.0+q.y*4.0);
+      float dy=alt-bottom;
+      float ray=vnoise(q*vec2(67.0,54.0)+uTime*.033);
+      float curtain=smoothstep(-.028,.016,dy)*exp(-max(dy,0.0)*12.0);
+      col+=mix(vec3(.028,.7,.43),vec3(.32,.12,.56),smoothstep(.02,.145,dy))*curtain*(.15+.85*ray)*(.30+.35*uEnergy)/(1.0+l);
+    }
+    col+=vec3(.022,.082,.112)*exp(-7.0*alt);
+  }
+  if(uWorld==6.0 || uWorld==12.0 || uWorld==9.0 || uWorld==5.0 || uWorld==0.0){
+    vec2 p=dir.xz/(.21+alt)+vec2(.011*uTime,0.);
+    float haze=fbm(p*1.38+fbm(p*3.0));
+    float bank=exp(-alt*6.0)*(.15+.85*haze);
+    if(uWorld==6.0) col+=vec3(.56,.068,.009)*bank*(.21+.79*haze)*(.6+uEnergy*.4);
+    if(uWorld==12.0) col+=mix(vec3(.35,.082,.028),vec3(.052,.079,.205),smoothstep(0.,.25,alt))*bank;
+    if(uWorld==9.0) col+=vec3(.47,.14,.048)*bank*pow(.5+.5*dir.z,2.0);
+    if(uWorld==5.0) col+=vec3(.07,.018,.143)*bank;
+    if(uWorld==0.0) col+=vec3(.004,.007,.012)*bank;
+  }
   if (uMoon > 0.5) {
     vec3 vN1 = normalize(vDir); float d = dot(vN1, uMoonDir);   // (normalised per pixel: the interpolated direction is short between the sky's vertices, which made the disc a polygon)
     // the moon's face: dark maria and limb darkening on the disc, not a flat white circle
     vec3 m1 = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0))), m2 = cross(m1, uMoonDir); vec2 mq = vec2(dot(vN1, m1), dot(vN1, m2)) / 0.075;
-    float maria = d > 0.996 ? smoothstep(0.42, 0.68, fbm(mq * 1.6 + 4.0)) * 0.32 + smoothstep(0.55, 0.8, fbm(mq * 5.0 + 9.0)) * 0.08 : 0.0, limb = sqrt(max(1.0 - dot(mq, mq), 0.0));   /* the face only on the disc */
-    col += vec3(0.95, 0.97, 1.0) * (0.72 + 0.28 * limb) * (1.0 - maria) * smoothstep(0.9968, 0.9974, d) + vec3(0.35, 0.45, 0.6) * pow(max(d, 0.0), 90.0) * 0.55;
-    col += vec3(0.25, 0.32, 0.45) * pow(max(d, 0.0), 12.0) * 0.35;   // the wide halo of moonlight in the haze
+    bool night=uNeb<0.5;
+    mq*=night?0.71:1.0;
+    float r=length(mq), z=sqrt(max(0.0,1.0-r*r));
+    float disk=d>0.0?1.0-smoothstep(0.986,1.006,r):0.0;
+    float h=pow(max(d,0.0),18.0);
+    col+=vec3(0.18,0.38,0.67)*h*(0.064+0.36*h*h);
+    if(disk>0.0) {
+      vec2 l=mq*(1.0+0.34*(1.0-z));
+      float high=fbm(l*3.4+4.6+0.65*fbm(l*6.0));
+      float maria=smoothstep(0.42,0.62,high+0.19*(fbm(l*15.0)-0.5));
+      float grit=regolith(l,5.0)*0.31+regolith(l,13.0)*0.2+regolith(l,30.0)*0.1;
+      float light=clamp(0.79*z-0.34*mq.x+0.23*mq.y,0.0,1.0);
+      vec3 rock=mix(vec3(0.86,0.84,0.79),vec3(0.31,0.37,0.46),maria);
+      rock *= (0.17+0.83*pow(light,0.56))*max(0.24,0.86+grit+0.28*(fbm(l*48.0)-0.5));
+      col=mix(col,rock*0.87+vec3(0.068,0.086,0.11),disk);
+    }
+    // Parallax between two cloud decks. Their optical depths also attenuate the disc.
+    if(night && y>0.001 && y<0.72){
+      vec2 uv=normalize(vDir).xz/(0.19+y);
+      vec2 wind=vec2(0.014,-0.006)*uTime;
+      float low=fbm(uv*2.0+wind), high=fbm(uv*6.7+wind*1.7+low);
+      float bank=0.68*low+0.32*high+0.1*(fbm(uv*21.0+wind*4.0)-0.5);
+      float density=smoothstep(0.44,0.72,bank+0.09*(1.0-smoothstep(0.0,0.16,y)))*(1.0-smoothstep(0.48,0.72,y));
+      float rim=exp(-90.0*(bank-0.50)*(bank-0.50))*h;
+      vec3 vapor=vec3(0.008,0.017,0.04)+vec3(0.18,0.32,0.51)*(0.35*h+0.72*rim)*(0.4+high);
+      col=mix(col,vapor,density*0.89);
+      float veil=fbm(uv*vec2(3.1,2.4)+wind*1.5+0.65*high);
+      col=mix(col,vec3(.049,.093,.156)+vec3(.21,.26,.34)*h*veil,
+        smoothstep(.42,.75,veil)*.48*(1.0-smoothstep(.10,.27,y)));
+      col+=vec3(0.015,0.045,0.068)*exp(-12.0*y)*(0.35+h);
+    }
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -1699,6 +1891,7 @@ class Pool {
   // p: {birth, s0, v0, life, kind, flow, mix, o:[x,y,z], v:[x,y,z]}
   push(p) {
     const j = this.head; this.head = (this.head + 1) % this.cap;
+    if(particleRandom!==Math.random)this.P0[j*4+3]=particleRandom();
     const g = p.kind === 1 ? (p.ground ?? GROUND_Y) : null;
     this.P0[j * 4] = p.kind === 1 ? p.birth - P_LAG : p.birth;   /* released particles live on the speed-ramped clock */ this.P0[j * 4 + 1] = g !== null ? g : (p.s0 || 0); this.P0[j * 4 + 2] = g !== null ? 1 : (p.v0 || 0);
     this.P1[j * 4] = p.life; this.P1[j * 4 + 1] = p.kind; this.P1[j * 4 + 2] = p.flow || 0; this.P1[j * 4 + 3] = p.mix;
@@ -1708,17 +1901,21 @@ class Pool {
   }
   clear() {
     for (let i = 0; i < this.cap; i++) this.P0[i * 4] = -1e6;
-    this.head = 0; this.dirty = [];
+    this.head = 0; this.dirty = [];this.fullUpload=true;
     for (const set of this.attrSets) for (const a of Object.values(set)) { a.clearUpdateRanges?.(); a.needsUpdate = true; }
   }
   flush() {
+    if(this.fullUpload||this.dirty.length>=this.cap){
+      for(const set of this.attrSets)for(const a of Object.values(set)){a.clearUpdateRanges?.();a.addUpdateRange?.(0,a.array.length);a.needsUpdate=true;}
+      this.fullUpload=false;this.dirty.length=0;return;
+    }
     if (!this.dirty.length) return;
     // merge into contiguous ranges
     const d = this.dirty.sort((a, b) => a - b), ranges = []; let s = d[0], e = d[0];
     for (let i = 1; i < d.length; i++) { if (d[i] === e + 1) e = d[i]; else { ranges.push([s, e]); s = e = d[i]; } }
     ranges.push([s, e]);
     for (const set of this.attrSets) for (const a of Object.values(set)) {
-      if (a.addUpdateRange) { a.clearUpdateRanges(); for (const [r0, r1] of ranges) a.addUpdateRange(r0 * a.itemSize, (r1 - r0 + 1) * a.itemSize); }
+      if (a.addUpdateRange) { if(a.updateRanges?.length>32){a.clearUpdateRanges();a.addUpdateRange(0,a.array.length)} for (const [r0, r1] of ranges) a.addUpdateRange(r0 * a.itemSize, (r1 - r0 + 1) * a.itemSize); }
       a.needsUpdate = true;
     }
     this.dirty = [];
@@ -1855,14 +2052,20 @@ void main() {
 }` };
 
 const LENS_SHADER = {
-  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 }, uFringe: { value: 1 }, uFall: { value: 1 }, uSharp: { value: 1 }, uShT: { value: new THREE.Vector3(1, 1, 1) }, uHiT: { value: new THREE.Vector3(1, 1, 1) }, uFilm: { value: 0 }, uLook: { value: new THREE.Vector4(1, 0, 0, 0) }, uLook2: { value: new THREE.Vector2(0, 1) }, uP3: { value: 0 }, tMask: { value: null }, uDim: { value: 0 }, uDimPaper: { value: 0 }, uDimCol: { value: new THREE.Color() } },
+  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 }, uBurstKnee:{value:0}, uFringe: { value: 1 }, uFall: { value: 1 }, uSharp: { value: 1 }, uShT: { value: new THREE.Vector3(1, 1, 1) }, uHiT: { value: new THREE.Vector3(1, 1, 1) }, uFilm: { value: 0 }, uLook: { value: new THREE.Vector4(1, 0, 0, 0) }, uLook2: { value: new THREE.Vector2(0, 1) }, uP3: { value: 0 }, tMask: { value: null }, uDim: { value: 0 }, uDimPaper: { value: 0 }, uDimCol: { value: new THREE.Color() } },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
-uniform sampler2D tDiffuse, tMask; uniform vec2 uRes; uniform float uTime, uFringe, uFall, uSharp, uFilm, uP3, uDim, uDimPaper; uniform vec3 uDimCol; uniform vec3 uShT, uHiT; uniform vec4 uLook; uniform vec2 uLook2; varying vec2 vUv;
+uniform float uBurstKnee; uniform sampler2D tDiffuse, tMask; uniform vec2 uRes; uniform float uTime, uFringe, uFall, uSharp, uFilm, uP3, uDim, uDimPaper; uniform vec3 uDimCol; uniform vec3 uShT, uHiT; uniform vec4 uLook; uniform vec2 uLook2; varying vec2 vUv;
 // tone mapping (ACES) and the sRGB transfer happen here, on each tap, instead of in a pass of their own: one full-
 // screen write and read less per frame
 vec3 tmo(vec3 x) { x = max(x, vec3(0.0));
 #ifdef TONE_MAPPING
+  // Preserve hue in overlapping highlights before ACES loses channel detail.
+  if(uBurstKnee>0.){
+    float peak=max(x.r,max(x.g,x.b))*toneMappingExposure;
+    float over=max(0.,peak-1.25);
+    x*=(1.25+over/(1.+uBurstKnee*over))/max(peak,1.25);
+  }
   x = toneMapping(x);
 #endif
   return linearToOutputTexel(vec4(x, 1.0)).rgb; }
@@ -1878,7 +2081,22 @@ void main() {
        e = tap(vUv + vec2(px1.x, 0.0)), w_ = tap(vUv - vec2(px1.x, 0.0));
   vec3 mn = min(c, min(min(n, s_), min(e, w_))), mx = max(c, max(max(n, s_), max(e, w_)));
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-3), 0.0, 1.0));
-  c = clamp(c + (c * 4.0 - (n + s_ + e + w_)) * amp * 0.3 * uSharp * uLook2.y, 0.0, 1.0);
+  // Spatial reconstruction only. Preserve lone highlights and thin silhouettes.
+  vec3 Yaa=vec3(.2126,.7152,.0722);
+  float widthY=dot(mx-mn,Yaa);
+  float ew=dot(e-w_,Yaa),ns=dot(n-s_,Yaa);
+  float diagonal=min(abs(ew),abs(ns));
+  float diagonalWeight=smoothstep(.048,.26,diagonal)*smoothstep(.11,.4,widthY);
+  vec3 residual=c*4.-(n+s_+e+w_);
+  vec3 limit=.0016+.071*(mx-mn);
+  vec3 detail=residual*amp*.30*uSharp*uLook2.y*(1.-.83*smoothstep(.13,.56,widthY));
+  c=clamp(c+detail,max(vec3(0.),mn-limit),min(vec3(1.),mx+limit));
+  if(diagonalWeight>.001){
+    vec2 tangent=normalize(vec2(-ns,ew))*px1*.63;
+    vec3 along=.5*(tap(vUv+tangent)+tap(vUv-tangent));
+    float guard=1.-smoothstep(.14,.45,abs(dot(c-along,Yaa)));
+    c=mix(c,clamp(along,mn,mx),.36*diagonalWeight*guard);
+  }
   // print-film grade: shadows lean toward the scene's cool tone, highlights toward its warm tone (split toning),
   // and a gentle print S-curve deepens the blacks and rolls the top — the 'cinema' density of the reference
   { float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -1893,6 +2111,15 @@ void main() {
     c = max(c - uLook.w, 0.0) / (1.0 - uLook.w);
     c = mix(c, 1.0 - (1.0 - c) * (1.0 - c), uLook2.x * smoothstep(0.6, 1.0, c)); }
   float ct = 1.0 / (1.0 + r2 * 0.55); c *= mix(1.0, ct * ct, 0.55 * uFall);    // cos⁴ fall-off of a wide lens
+  // Only roll off broad highlights. An isolated grain against black retains
+  // its original white point; adjacent bright grains share the headroom.
+  if (uBurstKnee>0.) {
+    vec3 luma=vec3(.2126,.7152,.0722);
+    float adjacent=dot((n+s_+e+w_)*.25,luma);
+    float density=smoothstep(.53,.93,adjacent);
+    float excess=max(0.,dot(c,luma)-.73);
+    c*=1.-uBurstKnee*density*excess*1.12;
+  }
   // the curtain call: once the sculpture stands, the world around it sinks back (night darkens, paper returns to
   // clean paper) and only the sculpture keeps its full light
   if (uDim > 0.0) { float m = texture2D(tMask, vUv).r; float lc = dot(c, vec3(0.2126, 0.7152, 0.0722)); vec3 back = uDimPaper > 0.5 ? mix(c, uDimCol, 0.6) : c * (0.24 / (1.0 + 4.0 * lc)); c = mix(c, back, uDim * (1.0 - m)); }
@@ -1905,7 +2132,7 @@ void main() {
     float mxl = max(lin.r, max(lin.g, lin.b)), sat = (mxl - min(lin.r, min(lin.g, lin.b))) / max(mxl, 1e-4);
     lin = clamp(mix(p3, lin, uP3 * smoothstep(0.35, 0.95, sat)), 0.0, 1.0);
     c = mix(lin * 12.92, 1.055 * pow(lin, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lin)); }
-  vec2 px = floor(vUv * uRes) + fract(uTime) * vec2(37.0, 91.0);
+  vec2 px = floor(vUv * uRes);
   c += (h12(px) + h12(px + 13.7) - 1.0) / 255.0;                                // triangular dither, ±1 LSB
   gl_FragColor = vec4(c, 1.0);
 }` };
@@ -2057,6 +2284,7 @@ class LumaProbe extends Pass {
 export class Stage {
   constructor(canvas) {
     this.canvas = canvas;
+    this.lowMemory=(navigator.deviceMemory||8)<=4 || matchMedia('(pointer: coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     { const ex = this.renderer.extensions; GPU.floatRT = ex.has('EXT_color_buffer_float'); GPU.floatBlend = GPU.floatRT && ex.has('EXT_float_blend'); GPUCAPS.floatLinear = ex.has('OES_texture_float_linear');
       if (/[?&]lowgpu\b/.test(location.search)) { GPU.floatRT = GPU.floatBlend = GPUCAPS.floatLinear = false; } }   // ?lowgpu: try the phone fallbacks on any machine
@@ -2090,15 +2318,17 @@ export class Stage {
     const grab = () => { if (this.mode === 'follow') this.enterFree(); };
     canvas.addEventListener('pointerdown', grab, { capture: true });
     canvas.addEventListener('wheel', grab, { capture: true, passive: true });
-    this.reduceMotion = false; this.ultra = false;   // 极致画质: see setUltra
+    this.flightEnabled=true; this.reduceMotion = false; this.ultra = false;   // 极致画质: see setUltra
     this.cam = { pos: new THREE.Vector3(0, 3, 10), look: new THREE.Vector3(), sideS: 1, fov: 50, kick: 0 };
     this.blend = null;
-    this.energy = 0; this.hitT = -99; this.hitS = 0; this.hitEnv = 0; this.lastEmitT = -1; this.pulses = [-99, -99, -99, -99];
+    this.visual={density:1,burst:1,tail:1,drive:1,light:1,sat:1,glow:1,env:1}; this.energy = 0; this.hitT = -99; this.hitS = 0; this.hitEnv = 0; this.lastEmitT = -1; this.pulses = [-99, -99, -99, -99];
     this.res = new THREE.Vector2(1, 1);
-    window.addEventListener('resize', () => { this._prInit = true; this.resize(); }); this.resize();
+    window.addEventListener('resize', () => { if(this._fixed||this.gpuLost)return; this._prInit = true; this.resize(); }); this.resize();
   }
 
   resize() {
+    if(this.gpuLost)return;
+    if(this._fixed){this._prInit=false;if(this.renderer.getPixelRatio()!==1)this.renderer.setPixelRatio(1)}
     if (this._prInit) { this._prInit = false; this.renderer.setPixelRatio(this.prCap().max); }
     const w = this._fixed ? this._fixed.W : (this.canvas.clientWidth || window.innerWidth), h = this._fixed ? this._fixed.H : (this.canvas.clientHeight || window.innerHeight);
     this.renderer.setSize(w, h, false); this.composer.setSize(w, h);
@@ -2112,8 +2342,9 @@ export class Stage {
 
   // ------------------------------------------------------------------ data → textures
   load(A) {
+    this.clearBridge();this.endJourney(false);
     this.A = A; const M = A.modal, K = M.K, F = A.nFrames;
-    this.liveInit = false; this.liveDirty = null;
+    this.liveInit = false; this.liveDirty = null; P_LAG=0;this._rampT=-99;this._rampLast=0;this._dropT=0;
     this.lastEmitT = 0;
     this.disposeWorld();
     // the previous song's tables (mode amplitudes, features, path, height field) go with it: each new song used to
@@ -2148,6 +2379,7 @@ export class Stage {
     this.buildShow();
     this.buildVisClock();
     this.buildRings();
+    this.scoreDynamics();
     this.bakeField();
     this.common = {
       uFrames: { value: F }, uFps: { value: A.fps }, uFeat: { value: this.featTex }, uTens: { value: this.tensTex }, uTensOn: { value: A.tension ? 1 : 0 }, uTensA: { value: 0.32 }, uTensK: { value: 2.6 },
@@ -2228,7 +2460,7 @@ export class Stage {
   buildVoiceLine() {
     if (this.voiceLine) { this.scene.remove(this.voiceLine); this.voiceLine.geometry.dispose(); this.voiceLine.material.dispose(); this.voiceLine = null; }
     const V = this.A && this.A.voice; if (!V || !V.present) return;
-    const span = V.hi - V.lo, H = [], Dh = [], Tau = [], W = [], End = [], Pn = [], Sg = [], idx = [];
+    const span = Math.max(0.001,V.hi - V.lo), H = [], Dh = [], Tau = [], W = [], End = [], Pn = [], Sg = [], idx = [];
     const STEP = 2;   // 50 points a second: smooth enough for vibrato
     const hOf = f => { let m = 0, n = 0; for (let d = -2; d <= 2; d++) { const x = f + d; if (x >= 0 && x < V.n && V.voiced[x]) { m += V.midi[x]; n++; } } return 0.85 * Math.max(-0.12, Math.min(1.12, ((n ? m / n : V.midi[f]) - V.lo) / span)); };
     for (const ph of V.phrases) {
@@ -2265,7 +2497,9 @@ void main() {
   float dist = length(uCam - p);
   float life = clamp(1.0 - age / uLife, 0.0, 1.0), taper = smoothstep(0.0, 0.08, aEnd);
   float w = uR * (0.011 + 0.04 * max(aW, 0.12)) * (0.45 + 0.55 * pow(life, 0.7)) * (0.3 + 0.7 * taper);
-  w *= 1.0 + 0.5 * uInk;                                            // a brush stroke on paper is broader than a line of light
+  // Keep the exact pitch centre. Thin the brush as it crosses a large interval,
+  // like a calligrapher lifting the nib. Avoid overlapping triangles at tight bends.
+  w *= mix(1.0,0.84-0.60*smoothstep(0.25,2.8,abs(aDh)),uInk);                                         
   w = max(w, 1.15 * uPxW * dist);                                    // never thinner than about a pixel
   p += n * aSg * w;
   vSg = aSg; vPn = aPn; vHead = smoothstep(0.3, 0.0, age);
@@ -2281,7 +2515,7 @@ void main() {
   vec2 q = gl_FragCoord.xy / uRes * 2.0 - 1.0; q.x = (q.x - uMem.x) * (uRes.x / uRes.y); q.y -= uMem.y;
   float veil = (1.0 - smoothstep(uMem.z * 0.85, uMem.z * 1.25, length(q))) * (1.0 - smoothstep(uMem.w - 1.0, uMem.w + 1.5, vDepth));
   float a = vA * uOn * edge * (1.0 - 0.9 * veil);
-  if (uInk > 0.5) { gl_FragColor = vec4(uCol * (1.0 - 0.6 * core), min(1.0, a * 1.6) * (0.85 + 0.15 * core)); return; }    // paper: a stroke of ink, not light
+  if (uInk > 0.5) { gl_FragColor = vec4(uCol * (1.0 - 0.6 * core), min(0.80, a * 1.16) * (0.56 + 0.44 * core)); return; }    // paper: a stroke of ink, not light
   vec3 c = mix(uCol, vec3(1.0), 0.2 * clamp(vPn, 0.0, 1.0) + 0.45 * core);
   gl_FragColor = vec4(c * uI * (0.55 + 0.6 * core + 0.35 * vHead) * a, 1.0); }` });
     const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 20; this.voiceLine = mesh; this.scene.add(mesh);
@@ -2499,10 +2733,10 @@ void main() {
   sectionBurst(ts) {
     const fr = this.frameAt(ts), Rm = this.sceneDef.width / 2, now = this.shared.uTime.value, calm = this.reduceMotion ? 0.5 : 1;
     for (let i = 0; i < Math.round(1800 * calm); i++) {
-      const a = Math.PI * Math.random(), o = fr.p.clone().addScaledVector(fr.bin, Math.cos(a) * Rm * 1.32).addScaledVector(fr.up, Math.sin(a) * Rm * 1.05);
+      const a = Math.PI * particleRandom(), o = fr.p.clone().addScaledVector(fr.bin, Math.cos(a) * Rm * 1.32).addScaledVector(fr.up, Math.sin(a) * Rm * 1.05);
       const out = o.clone().sub(fr.p).normalize();
-      (i % 4 ? this.dotPool : this.trailPool).push({ birth: now + Math.random() * 0.08, life: 1.4 + Math.random() * 1.6, kind: 1, mix: Math.random(), o,
-        v: out.multiplyScalar(4 + 9 * Math.random()).addScaledVector(fr.tan, 1.5 + 4 * Math.random()) });
+      (i % 4 ? this.dotPool : this.trailPool).push({ birth: now + particleRandom() * 0.08, life: 1.4 + particleRandom() * 1.6, kind: 1, mix: particleRandom(), o,
+        v: out.multiplyScalar(4 + 9 * particleRandom()).addScaledVector(fr.tan, 1.5 + 4 * particleRandom()) });
     }
   }
   updateShow(t, dtWall, playing) {
@@ -2514,7 +2748,7 @@ void main() {
     if (sh && sh.mode === 'dive' && sh.k >= 1) this.show = null;
     // sections: burst on the boundary, colour grade eases to the new section's
     const last = this._showT ?? t; this._showT = t;
-    if (playing && !this._ghost && t > last && t - last < 0.5) for (const s of this.secInfo.slice(1)) if (s.t > last && s.t <= t) this.sectionBurst(s.t);
+    if (!this.arcData && playing && !this._ghost && t > last && t - last < 0.5) for (const s of this.secInfo.slice(1)) if (s.t > last && s.t <= t) this.sectionBurst(s.t);
     const si = this.secInfo[this.sectionAt(t)], q = si.q;
     const tg = new THREE.Vector3(0.93, 0.98, 1.07).lerp(new THREE.Vector3(1.08, 1.0, 0.91), q), sat = 0.8 + 0.34 * q;
     const e = 1 - Math.exp(-dtWall / 1.2); this.grade.lerp(tg, e); this.sat += (sat - this.sat) * e;
@@ -2531,6 +2765,66 @@ void main() {
   // drops: the moments where the music, after holding back, jumps to one of its loudest passages. Before each one
   // the picture inhales (charge), on it everything is let go (release). The song's biggest drop is its "moment",
   // which each world answers once with its own transformation. Known in advance because the whole song is analysed.
+  scoreDynamics(){
+    const A=this.A;
+    this.arcData=null;
+    if(A.live||!A.nFrames)return;
+    const fps=A.fps,F=A.nFrames,T=A.duration;
+    const curve=new Float32Array(F),flow=new Float32Array(F),attack=new Float32Array(F);
+    const cut=[0,...A.sections.filter(t=>t>0&&t<T),T];
+    const bed=new Float64Array(F+1);
+    const val=(ar,i)=>Math.max(0,Math.min(1,ar?.[i]||0));
+    for(let i=0;i<F;i++){
+      const pulse=val(A.pulse,i),held=val(A.sustain,i),tone=val(A.pitchConf,i);
+      const sharp=val(A.flux,i), bright=val(A.brightness,i);
+      let bass=0,air=0;
+      for(let j=0;j<4;j++){bass+=val(A.spec16,16*i+j)*.25;air+=val(A.spec16,16*i+j+12)*.25}
+      flow[i]=.78+.31*held+.12*tone+.095*(1-pulse)-.12*sharp;
+      attack[i]=.61+.22*pulse+.17*sharp+.14*bass+.075*air+.055*bright;
+      bed[i+1]=bed[i]+(.47*val(this.loudS,i)+.23*val(A.loud,i)+.12*held+.1*bass+.08*sharp);
+    }
+    const mean=(x,y)=>{const a=Math.max(0,Math.round(x*fps)),b=Math.min(F,Math.round(y*fps));return (bed[b]-bed[a])/Math.max(1,b-a)};
+    const levels=cut.slice(1).map((t,k)=>mean(cut[k],t));
+    // Compare immediate accents to their surroundings and the sustained section.
+    // An isolated hit never creates a new camera cue or changes the original drop.
+    const crest=this.moment?.t;
+    // A sustained return of a section deserves more weight than a transient
+    // spike. A level recording with no clear climax gets no invented drop.
+    const spread=Math.max(...levels)-Math.min(...levels);
+    const phrases=levels.map((power,k)=>{
+      const previous=k?levels[k-1]:power;
+      const reprise=(A.repeatOf?.[k]??-1)>=0;
+      const contrast=(power-previous)/Math.max(.23,spread);
+      return Math.min(1.07,Math.max(.88,1+.075*contrast+(reprise?.025:0)));
+    });
+    for(let i=0,k=0;i<F;i++){
+      const t=i/fps;while(k+1<levels.length&&t>=cut[k+1])k++;
+      const local=mean(t-.44,t+.44),before=mean(t-3,t),after=mean(t,t+2);
+      const lead=Math.max(0,after-before),fall=Math.max(0,before-after);
+      const peak=crest==null?0:Math.exp(-(((t-crest-.43)/(t<crest?1.1:2.45))**2));
+      const open=smooth01(t/Math.max(.1,Math.min(4,T*.13)));
+      const tail=smooth01((T-t)/Math.max(.1,Math.min(5,T*.15)));
+      const gate=smooth01(val(A.loud,i)/.13);
+      const impulse=Math.max(0,local-after-.065);
+      const sustained=smooth01((after-.29)/.42);
+      const drive=(.53+.39*local+.23*levels[k]+.13*lead*sustained-.17*fall-.21*impulse)*phrases[k]+.24*peak;
+      curve[i]=Math.min(1.14,drive)*(.64+.36*open)*(.43+.57*tail)*(.49+.51*gate);
+      attack[i]*=gate*(1-.32*fall);
+    }
+    const ramps=this.drops.map(d=>d.t);
+    for(const t of A.onsets){
+      const i=Math.min(F-1,Math.round(t*fps));
+      if(A.onsetStrength[i]>.78&&this.loudS[i]>.76&&ramps.every(x=>t-x>9||x-t>1.7))ramps.push(t);
+    }
+    ramps.sort((a,b)=>a-b);
+    this.arcData={curve:smoothArr(curve,.085),flow:smoothArr(flow,.11),attack:smoothArr(attack,.15),ramps,levels};
+  }
+  clockLag(t){
+    if(this.reduceMotion||!this.arcData)return 0;
+    const a=this.arcData.ramps;
+    let l=0,r=a.length;while(l<r){const m=(l+r)>>1;if(a[m]<=t)l=m+1;else r=m}
+    return l? .968*(l-1)+particleLag(t-a[l-1]):0;
+  }
   buildDrops() {
     const A = this.A, F = A.nFrames, fps = A.fps, L = this.loudS, T = A.duration, drops = [];
     this.drops = drops; this.moment = null;
@@ -2564,16 +2858,19 @@ void main() {
     return { c, r, k, d: d0 };
   }
   dropBurst(d) {
-    const fr = this.frameAt(d.t), now = this.shared.uTime.value, calm = this.reduceMotion ? 0.4 : 1, Rm = this.sceneDef.width / 2;
-    const N = Math.round((d.moment ? 2000 : 1300) * calm * ({ glass: 0.7, tide: 0.8 }[this.sceneDef.id] ?? 1));
+    const fr = this.frameAt(d.t), calm = this.reduceMotion ? 0.4 : 1, Rm = this.sceneDef.width / 2;
+    const N = Math.round((d.moment ? 2000 : 1300) * this.visual.density * calm * ({ glass: 0.7, tide: 0.8 }[this.sceneDef.id] ?? 1));
+    // Stratify elevation and rotate azimuth with a golden angle, with small
+    // angular jitter. Interleave the trail subset across the entire cap.
+    const rand=mulberry(Math.round(1000*d.t)^0x5ac327), rotation=rand()*Math.PI*2;
     for (let i = 0; i < N; i++) {
-      const pick = { p: this.diskPoint(fr, d.t, Math.sqrt(Math.random()) * 0.35, Math.random() * 6.2832, 0.1) };   // from the centre: the shell starts small
-      const u = Math.random() * 2 - 1, ph = Math.random() * 2 * Math.PI, sq = Math.sqrt(1 - u * u);
+      const pick = { p: this.diskPoint(fr, d.t, Math.sqrt(rand()) * 0.35, rand() * 6.2832, 0.1) };   // from the centre: the shell starts small
+      const u = (i+rand())/N, ph = rotation+i*2.39996322973+.08*(rand()-.5), sq = Math.sqrt(1 - u * u);
       const dir = fr.bin.clone().multiplyScalar(sq * Math.cos(ph)).addScaledVector(fr.tan, sq * Math.sin(ph)).addScaledVector(fr.up, Math.abs(u) * 1.3 + 0.25).normalize();
       // one speed for all: a thin expanding shell (a shock front), not a filled ball of light. With Stokes drag c the
       // shell coasts to rest at radius v₀/c, so v₀ is chosen to stop it about two membrane radii out, short of the camera
-      const sp = Math.max(0.3, this.sceneDef.particle.drag) * Rm * (d.moment ? 2.3 : 1.9) * (1 + 0.08 * Math.random());
-      (i % 8 ? this.dotPool : this.trailPool).push({ birth: now + Math.random() * 0.04, life: 2.2 + 2.6 * Math.random() + (this.sceneDef.style === 1 ? 1.5 : 0), kind: 1, mix: Math.random(), o: pick.p, v: dir.multiplyScalar(sp) });
+      const sp = Math.max(0.3, this.sceneDef.particle.drag) * Rm * this.visual.burst * (d.moment ? 2.3 : 1.9) * (1 + 0.08 * rand());
+      (i % 8 ? this.dotPool : this.trailPool).push({ birth: d.t + rand() * 0.04, flow: -1, life: 2.2 + 2.6 * rand() + (this.sceneDef.style === 1 ? 1.5 : 0), kind: 1, mix: rand(), o: pick.p, v: dir.multiplyScalar(sp) });
     }
   }
   // inhale: motes drawn in from all around toward the stage, so the gathering is visible as motion, not only as a dimming
@@ -2582,12 +2879,12 @@ void main() {
     const now = this.shared.uTime.value, drag = Math.max(0.05, this.sceneDef.particle.drag), g = this.sceneDef.particle.gravity, Rm = this.sceneDef.width / 2;
     const tgt = fr.p.clone().addScaledVector(fr.up, 0.9);
     for (let i = 0; i < n; i++) {
-      const u = Math.random() * 1.6 - 0.6, ph = Math.random() * 2 * Math.PI, sq = Math.sqrt(1 - u * u), R = Rm * (2.2 + 2.5 * Math.random());
+      const u = particleRandom() * 1.6 - 0.6, ph = particleRandom() * 2 * Math.PI, sq = Math.sqrt(1 - u * u), R = Rm * (2.2 + 2.5 * particleRandom());
       const o = tgt.clone().addScaledVector(fr.bin, R * sq * Math.cos(ph)).addScaledVector(fr.tan, R * sq * Math.sin(ph)).addScaledVector(fr.up, R * u);
-      const life = 0.9 + 0.7 * Math.random(), k = 1 - Math.exp(-drag * life);
+      const life = 0.9 + 0.7 * particleRandom(), k = 1 - Math.exp(-drag * life);
       const v = tgt.clone().sub(o).multiplyScalar(0.92 * drag / k); v.y -= g / drag * 0.5;   // arrives near the centre as it fades
       const sw = fr.bin.clone().multiplyScalar(-Math.sin(ph)).addScaledVector(fr.tan, Math.cos(ph)).multiplyScalar(R * 0.35);   // with a swirl
-      (i % 3 ? this.dotPool : this.trailPool).push({ birth: now, life, kind: 1, mix: Math.random(), o, v: v.add(sw) });
+      (i % 3 ? this.dotPool : this.trailPool).push({ birth: now, life, kind: 1, mix: particleRandom(), o, v: v.add(sw) });
     }
   }
   buildVisClock() {
@@ -2661,21 +2958,67 @@ void main() {
 
   // ------------------------------------------------------------------ journey (旅程模式)
   // One song travels through several worlds, a chapter each. Every chapter's world is built whole before the music
-  // starts (the path is the song's, not the scene's, so every world lies along the same road) and its shaders are
+  // its first use. Only the opening pair is resident at startup. Shaders are
   // compiled then, so a change of world mid-song costs nothing: the stage swaps which world is shown — scenery,
-  // membrane, particles, light and grade together — exactly at a section boundary, while the old picture is blown
-  // outward from the membrane and tears open onto the new one
+  // The overlapping worlds share the same view and meet on a musical boundary.
   snapScene() { const o = {}; for (const k of SNAP_KEYS) o[k] = this[k]; return o; }
+  // Prepare a chapter without advancing the active world's clocks or camera.
+  prepareChapter(i) {
+    const c=this.journey?.ch[i];
+    if(!c||c.s)return;
+    const current=this.snapScene(),prims=this.savePrims(),post=this.savePost(),lag=P_LAG,gy=GROUND_Y,shots=this._shots;
+    const wasBuilding=this._building;
+    this._building=true;
+    try{
+      this.world=null;
+      this.applyScene(c.def);
+      this.renderer.compile(this.scene,this.camera);
+      c.s=this.snapScene();
+      this.world.visible=false;
+    }catch(e){this.disposeWorld();throw e}
+    finally{
+      Object.assign(this,current,prims);this._building=wasBuilding;P_LAG=lag;GROUND_Y=gy;this._shots=shots;
+      this.applyLook(current.sceneDef);this.loadPost(post);
+    }
+  }
+  maintainChapters(t) {
+    const J=this.journey;
+    if(!J||this.trans||this._ghost||this._building||J.ch.length<=2)return;
+    const k=J.cur;
+    for(let i=0;i<J.ch.length;i++){
+      const c=J.ch[i];
+      if(!c.s||i===k||i===k+1||(i===k-1&&!this.lowMemory))continue;
+      this.scene.remove(c.s.world);this.freeGroup(c.s.world,c.s.worldFx);c.s=null;
+    }
+    const c=J.ch[k+1];
+    if(!c||c.s||this.gpuLost)return;
+    const gap=c.t0-this.transLead(k+1)-t;
+    if(gap>12)return;
+    if(this._fixed||gap<2){this.prepareChapter(k+1);return}
+    if(J.pending===k)return;
+    J.pending=k;
+    const warm=()=>{
+      if(J.pending!==k)return;
+      J.pending=null;
+      if(this.journey!==J||J.cur!==k||this.gpuLost||this.trans||this._building||document.hidden)return;
+      this.prepareChapter(k+1);
+    };
+    if(window.requestIdleCallback)window.requestIdleCallback(warm,{timeout:750});else setTimeout(warm,32);
+  }
   async buildJourney(plan, onProgress) {
-    this.endJourney(false); this.disposeWorld(); this._building = true; const ch = [];
+    this.clearBridge();this.endJourney(false); this.disposeWorld(); this._building = true; const ch = [];
     try {
       for (let i = 0; i < plan.length; i++) {
-        if (onProgress) onProgress(i, plan.length, plan[i].def);
+        if(i>=2){ch.push({t0:plan[i].t0,def:plan[i].def,s:null});continue}
+        if (onProgress) onProgress(i, Math.min(2,plan.length), plan[i].def);
         await new Promise(r => requestAnimationFrame(() => r()));
         this.world = null; this.applyScene(plan[i].def);
         try { this.renderer.compile(this.scene, this.camera); const t = this.lastEmitT >= 0 ? this.lastEmitT : 0; this.update(t, 0, false); this.render(); } catch {}   // drawn once through the whole pipeline: buffers and textures are on the GPU before the music reaches it
         ch.push({ t0: plan[i].t0, def: plan[i].def, s: this.snapScene() }); this.world.visible = false;
       }
+    } catch(err){
+      for(const c of ch)if(c.s&&c.s.world!==this.world){this.scene.remove(c.s.world);this.freeGroup(c.s.world,c.s.worldFx)}
+      throw err;
     } finally { this._building = false; }
     this.ensureTrans(); try { this.renderer.compile(this.transScene, this.transCam); this.renderer.setRenderTarget(null); this.renderer.copyFramebufferToTexture(new THREE.Vector2(0, 0), this.transTex); } catch {}   // ready before the music needs it: no hitch at the first passage
     this.journey = { ch, cur: -1 }; this.enterChapter(0, this.lastEmitT >= 0 ? this.lastEmitT : 0);
@@ -2683,24 +3026,59 @@ void main() {
   chapterAt(t) { const J = this.journey; let k = 0; for (let i = 0; i < J.ch.length; i++) if (t >= J.ch[i].t0) k = i; return k; }
   enterChapter(i, t) {
     const J = this.journey, c = J.ch[i];
-    for (const x of J.ch) x.s.world.visible = false;
+    this.prepareChapter(i);
+    for (const x of J.ch) if(x.s)x.s.world.visible = false;
     Object.assign(this, c.s); this.world.visible = true; this.applyLook(c.def);
     J.cur = i; this._shots = null; this.prefill(t);
     if (this.onChapter) this.onChapter(i, c.def);
   }
   endJourney(keepCurrent) {
     const J = this.journey; if (!J) return; this.journey = null; this.trans = null;
-    for (const x of J.ch) { if (keepCurrent && x.s.world === this.world) continue; const w = x.s.world; this.scene.remove(w); this.freeGroup(w, x.s.worldFx); }
+    for (const x of J.ch) { if(!x.s)continue; if (keepCurrent && x.s.world === this.world) continue; const w = x.s.world; this.scene.remove(w); this.freeGroup(w, x.s.worldFx); }
     if (!keepCurrent) this.world = null;
   }
-  // a change of world is a live passage, not a cut over a frozen picture: for a few beats both worlds run — the
-  // music, the membrane, the particles, every light of each — seen through the same camera, so the membrane of
-  // the old world is exactly where the new one's is. The new world opens out from the membrane along a soft,
-  // living front and the old one is carried away beyond it. It starts just before the section boundary so the
-  // front is passing the membrane's surroundings as the new section lands, and it lasts four beats of the song
-  transStyleAt(k) { const J = this.journey; return J && k > 0 && k < J.ch.length ? transStyle(J.ch[k - 1].def.id, J.ch[k].def.id) : TSTYLE.blow; }
-  transDur(k) { const b = this.A && this.A.tempo > 40 ? 60 / this.A.tempo : 0.62; return Math.min(4.8, Math.max(2.0, Math.min(3.2, 4 * b)) * this.transStyleAt(k).f); }
-  transLead(k) { return 0.42 * this.transDur(k); }
+  // A single camera drives both live worlds during the overlap.
+  transStyleAt(k) { const J=this.journey;return transStyle(J.ch[k-1].def.id,J.ch[k].def.id); }
+  transDur(k) {
+    const J=this.journey, a=J.ch[k-1], b=J.ch[k], c=J.ch[k+1];
+    const spb=this.A.tempo>40?60/this.A.tempo:.62;
+    const sty=this.transStyleAt(k);
+    return Math.min(2.75,Math.max(.98,spb*sty.beats),
+      .46*(b.t0-a.t0)/sty.center,.46*((c?.t0??this.A.duration)-b.t0)/(1-sty.center));
+  }
+  transLead(k){return this.transStyleAt(k).center*this.transDur(k);}
+  clearBridge(){
+    const T=this.trans;
+    if(T?.manual && T.old){this.scene.remove(T.old.world);this.freeGroup(T.old.world,T.old.worldFx);}
+    this.trans=null;
+  }
+  captureBridge(){
+    if(!this.world||!this.A)return null;
+    this.ensureTrans();this.render();
+    const tex=new THREE.FramebufferTexture(this.transTex.image.width,this.transTex.image.height);
+    tex.minFilter=tex.magFilter=THREE.LinearFilter;
+    this.renderer.setRenderTarget(null);this.renderer.copyFramebufferToTexture(new THREE.Vector2(),tex);
+    return {tex,id:this.sceneDef.id};
+  }
+  resumeBridge(prev){
+    if(!prev)return;
+    this.clearBridge();this.ensureTrans();
+    if(this.transTex.image.width!==prev.tex.image.width||this.transTex.image.height!==prev.tex.image.height){prev.tex.dispose();return;}
+    this.transTex.dispose();this.transTex=prev.tex;
+    const sty=transStyle(prev.id,this.sceneDef.id);
+    this.trans={manual:true,fixed:true,age:0,sty,dur:Math.min(1.35,.38*sty.beats)};
+  }
+  switchWorld(def){
+    if(!this.A||!this.world||this._building||def.id===this.sceneDef.id){this.applyScene(def);return;}
+    if(this.trans||this.journey){
+      const prev=this.captureBridge();this.clearBridge();this.applyScene(def);this.resumeBridge(prev);return;
+    }
+    const old=this.snapScene(), gp=this.savePrims(), lag=P_LAG, oldDef=this.sceneDef;
+    const sty=transStyle(oldDef.id,def.id);
+    this.world.visible=false;this.world=null;
+    this.applyScene(def);this.ensureTrans();this._shots=null;
+    this.trans={manual:true,age:0,newWidth:def.width,sty,old,gp,lag,oldDef,dur:Math.min(1.65,.46*sty.beats)};
+  }
   // the stage's own per-moment numbers (energy, eye adaptation, emit clocks…): each world keeps its own set while both run
   savePrims() { const o = {}; for (const k of Object.keys(this)) { if (SNAP_SET.has(k) || k === 'journey' || k === 'trans' || k === '_ghost') continue; const v = this[k], ty = typeof v; if (v == null || ty === 'number' || ty === 'boolean' || ty === 'string') o[k] = v; } return o; }
   savePost() {
@@ -2709,22 +3087,34 @@ void main() {
   }
   loadPost(P) {
     const put = (U, o) => { for (const k in o) { const v = o[k]; if (v == null || typeof v !== 'object') U[k].value = v; else U[k].value.copy(v); } };
-    this.renderer.toneMappingExposure = P.exp; this.scene.background = P.bg; this.bloom.enabled = P.be; this.bloom.strength = P.bs; this.bloom.radius = P.br; this.bloom.threshold = P.bt; this.probe.enabled = P.pe && !this.trans; put(this.impact.uniforms, P.I); put(this.lens.uniforms, P.L);
+    this.renderer.toneMappingExposure = P.exp; this.scene.background = P.bg; this.bloom.enabled = P.be; this.bloom.strength = P.bs; this.bloom.radius = P.br; this.bloom.threshold = P.bt; this.probe.enabled = P.pe; put(this.impact.uniforms, P.I); put(this.lens.uniforms, P.L);
   }
   beginTransition(k, t) {
-    this.trans = { to: k, ts: t, dur: this.transDur(k), sty: this.transStyleAt(k), from: this.sceneDef.id, old: this.snapScene(), oldDef: this.sceneDef, gp: this.savePrims(), lag: P_LAG }; this.ensureTrans();
+    this.prepareChapter(k);
+    this.trans = { newWidth:this.journey.ch[k].def.width, to: k, ts: this.journey.ch[k].t0-this.transLead(k), dur: this.transDur(k), sty: this.transStyleAt(k), from: this.sceneDef.id, old: this.snapScene(), oldDef: this.sceneDef, gp: this.savePrims(), lag: P_LAG }; this.ensureTrans();
   }
   ensureTrans() {
     if (!this.transScene) {
-      this.transU = { tOld: { value: null }, uK: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.5) }, uAsp: { value: 1 }, uRmax: { value: 1 }, uT: { value: 0 }, uMode: { value: 0 }, uDur: { value: 2.5 }, uOldInk: { value: 0 }, uPx: { value: 0.001 } };
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.transU, depthTest: false, depthWrite: false, transparent: true, toneMapped: false,
-        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      this.transU={oldLight:{value:null},newLight:{value:null},uProfile:{value:new THREE.Vector4()},
+        tOld:{value:null},tNew:{value:null},uK:{value:0},uCenter:{value:.5},uTint:{value:0},uTone:{value:new THREE.Vector3()},uPixel:{value:new THREE.Vector2()}};
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:this.transU,depthTest:false,depthWrite:false,toneMapped:false,blending:THREE.NoBlending,
         vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
         fragmentShader: TRANS_FRAG }));
       m.frustumCulled = false; this.transScene = new THREE.Scene(); this.transScene.add(m); this.transCam = new THREE.Camera();
+      this.lightU={source:{value:null},stepUV:{value:new THREE.Vector2()}};
+      const quad=new THREE.Mesh(m.geometry,new THREE.ShaderMaterial({uniforms:this.lightU,depthTest:false,
+        depthWrite:false,toneMapped:false,blending:THREE.NoBlending,vertexShader:m.material.vertexShader,fragmentShader:LIGHT_FRAG}));
+      quad.frustumCulled=false;this.lightScene=new THREE.Scene();this.lightScene.add(quad);
+      this.lightRT=[4,16,16].map(()=>new THREE.WebGLRenderTarget(1,1,{depthBuffer:false,stencilBuffer:false}));
     }
     const r = this.renderer, sz = r.getDrawingBufferSize(new THREE.Vector2()), w = Math.floor(sz.x), h = Math.floor(sz.y);
-    if (!this.transTex || this.transTex.image.width !== w || this.transTex.image.height !== h) { if (this.transTex) this.transTex.dispose(); this.transTex = new THREE.FramebufferTexture(w, h); }
+    if (!this.transTex || this.transTex.image.width !== w || this.transTex.image.height !== h) { if (this.transTex) this.transTex.dispose(); this.transTex = new THREE.FramebufferTexture(w, h); this.newTex?.dispose();this.newTex=new THREE.FramebufferTexture(w,h); for(const tex of [this.transTex,this.newTex])tex.minFilter=tex.magFilter=THREE.LinearFilter; }
+  }
+  // Integrate both views in display space. The buffers are reused across switches.
+  lightPass(src,dst){
+    const r=this.renderer,U=this.lightU;
+    U.source.value=src;U.stepUV.value.set(1/src.image.width,1/src.image.height);
+    r.setRenderTarget(dst);r.render(this.lightScene,this.transCam);
   }
   // draw the outgoing world for this frame (from the camera's current pose) and keep the picture for the overlay
   ghostFrame() {
@@ -2740,13 +3130,28 @@ void main() {
       r.setRenderTarget(null); r.copyFramebufferToTexture(new THREE.Vector2(0, 0), this.transTex);
     } finally {
       this._ghost = false; T.gp = this.savePrims(); T.lag = P_LAG;
-      this.world.visible = false; Object.assign(this, cur); Object.assign(this, mine); P_LAG = lag; GROUND_Y = gy; this.loadPost(post); this.world.visible = true;
+      this.world.visible = false; Object.assign(this, cur); Object.assign(this, mine); P_LAG = lag; GROUND_Y = gy; this.applyLook(cur.sceneDef);this.loadPost(post); this.world.visible = true;
     }
-    const k = Math.max(0, Math.min(1, (t - T.ts) / T.dur)), U = this.transU;
-    const c = this.frameAt(t).p.clone().project(this.camera), cx = Math.min(0.88, Math.max(0.12, c.x * 0.5 + 0.5)), cy = Math.min(0.88, Math.max(0.12, c.y * 0.5 + 0.5)), asp = w / h;
-    U.tOld.value = this.transTex; U.uK.value = k; U.uAsp.value = asp; U.uT.value = t - T.ts; U.uMode.value = T.sty.m; U.uDur.value = T.dur; U.uOldInk.value = T.from === 'ink' ? 1 : 0; U.uPx.value = 1 / h;
-    U.uC.value.lerp(new THREE.Vector2(cx, cy), k === 0 || !this._tcInit ? 1 : 0.25); this._tcInit = true;   // follows the membrane as the camera moves
-    U.uRmax.value = Math.hypot(Math.max(U.uC.value.x, 1 - U.uC.value.x) * asp, Math.max(U.uC.value.y, 1 - U.uC.value.y));
+  }
+  blendWorlds(){
+    const U=this.transU,T=this.trans,r=this.renderer,s=T.sty;
+    const k=(T.manual?T.age:this._lastT-T.ts)/T.dur;
+    U.tOld.value=this.transTex;U.tNew.value=this.newTex;
+    U.uK.value=Math.max(0,Math.min(1,k));U.uCenter.value=s.center;
+    U.uProfile.value.fromArray(s.profile);U.uTone.value.copy(s.tone);U.uTint.value=s.tint;
+    const {width:w,height:h}=this.newTex.image;
+    const radius=s.profile[2]*Math.min(w,h);
+    U.uPixel.value.set(radius/w,radius/h);
+    r.setRenderTarget(null);r.copyFramebufferToTexture(new THREE.Vector2(),this.newTex);
+    const [tmp,a,b]=this.lightRT;
+    tmp.setSize(Math.ceil(w/4),Math.ceil(h/4));
+    for(const dst of [a,b])dst.setSize(Math.ceil(w/16),Math.ceil(h/16));
+    try{
+      this.lightPass(this.transTex,tmp);this.lightPass(tmp.texture,a);
+      this.lightPass(this.newTex,tmp);this.lightPass(tmp.texture,b);
+    }finally{r.setRenderTarget(null);}
+    U.oldLight.value=a.texture;U.newLight.value=b.texture;
+    r.render(this.transScene,this.transCam);
   }
 
   // a world's look: background, exposure, post-processing, grade — applied when the world is built, and again whenever
@@ -2772,10 +3177,12 @@ void main() {
     this.voiceLook(def);
   }
   applyScene(def) {
+    if(this.trans?.manual)this.clearBridge();
     if (this.journey && !this._building) this.endJourney(false);
     this.sceneDef = def;
     if (!this.A) return;
     this.disposeWorld();
+    this._skyT=null;
     const S = def, world = new THREE.Group(); this.world = world; this.scene.add(world);
     this.applyLook(S);
     const add = S.blending === 'add', padd = S.particle.blending === 'add';
@@ -2795,7 +3202,7 @@ void main() {
     const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 48, 24), new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false,
       uniforms: { uTop: { value: new THREE.Color(S.sky.top) }, uHorizon: { value: new THREE.Color(S.sky.horizon) }, uBottom: { value: new THREE.Color(S.sky.bottom) },
-        uMountains: { value: S.mountains ? 1 : 0 }, uMoon: { value: S.moon ? 1 : 0 }, uCirrus: { value: S.cirrus ? 1 : 0 }, uNeb: { value: S.id === 'lacquer' ? 1 : 0 }, uMoonDir: this.shared.uMoonDir,
+        uWorld:{value:S.style}, uMountains: { value: S.mountains ? 1 : 0 }, uMoon: { value: S.moon ? 1 : 0 }, uCirrus: { value: S.cirrus ? 1 : 0 }, uNeb: { value: S.id === 'lacquer' ? 1 : 0 }, uMoonDir: this.shared.uMoonDir,
         uAurora: { value: S.aurora ? 1 : 0 }, uTime: this.shared.uTime, uEnergy: this.shared.uEnergy, uDusk: this.shared.uDusk, uDuskE: this.shared.uDuskE, uPaperOn: this.shared.uPaperOn, uSunDir: this.shared.uSunDir,
         uAurA: { value: new THREE.Color(S.aurora ? S.aurora[0] : 0) }, uAurB: { value: new THREE.Color(S.aurora ? S.aurora[1] : 0) } } }));
     sky.renderOrder = -10; world.add(sky); this.sky = sky;
@@ -2843,15 +3250,22 @@ void main() {
 
     // particles and their lines: one pool with lines (streamlines, arcs), one without (membrane dust, spray)
     const pt = S.particle;
-    const pU = { ...base, uColA: { value: new THREE.Color(pt.a) }, uColB: { value: new THREE.Color(pt.b) }, uShape: { value: pt.shape }, uAdd: { value: padd ? 1 : 0 },
+    const profile=[
+      [.12,.054,1.52,.27],[.24,.13,1.12,.09],[.11,.048,1.58,.26],
+      [.29,.32,1.42,.18],[.15,.055,1.66,.19],[.10,.028,1.83,.25],
+      [.23,.093,1.46,.28],[.07,.043,1.17,.20],[.22,.17,1.53,.18],
+      [.31,.28,1.68,.09],[.34,.42,1.26,.09],[.25,.27,1.19,.23],
+      [.27,.084,1.39,.22]
+    ][S.style];
+    const pU = { ...base, uStill:{value:this.reduceMotion?1:0}, uGrainProfile:{value:new THREE.Vector4(...profile)}, uColA: { value: new THREE.Color(pt.a) }, uColB: { value: new THREE.Color(pt.b) }, uShape: { value: pt.shape }, uAdd: { value: padd ? 1 : 0 },
       uDrag: { value: pt.drag }, uGrav: { value: pt.gravity }, uFlutter: { value: pt.flutter || 0 }, uRest: { value: pt.rest ?? 0.4 }, uSize: { value: 0.045 * pt.size }, uGain: { value: padd ? 0.75 : 1 },
       uDustA: { value: padd ? 0.22 : 0.55 }, uBurstA: { value: padd ? 0.75 : 1.0 }, uNeedle: { value: pt.shape === 4 ? 0.03 : 0 }, uHeat: { value: pt.heat ? 1 : 0 } };
     this.trailPool = new Pool(TRAIL_CAP); this.dotPool = new Pool(DOT_CAP);
     { // every emitter honours the scene's line budget: past it, a mote is drawn as a point, not a streak (no thicket of lines)
       const tp = this.trailPool, dp = this.dotPool, push = tp.push.bind(tp);
-      tp.push = p => (Math.random() < Math.min(1, (this.sceneDef?.particle?.lines ?? 1) * 1.25) ? push(p) : dp.push(p)); }
+      tp.push = p => (particleRandom() < Math.min(1, (this.sceneDef?.particle?.lines ?? 1) * 1.25) ? push(p) : dp.push(p)); }
     const mkHeads = pool => { const g = quadGeometry(); pool.bind(g);
-      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: HEAD_VERT, fragmentShader: HEAD_FRAG, uniforms: pU, transparent: true, depthWrite: false, blending: blendOf(padd) }));
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: HEAD_VERT, fragmentShader: HEAD_FRAG, defines:{GRAIN_ID:S.style}, uniforms: pU, transparent: true, depthWrite: false, blending: blendOf(padd) }));
       m.frustumCulled = false; m.renderOrder = 9; world.add(m); return m; };
     mkHeads(this.dotPool); mkHeads(this.trailPool);
     const tg = trailGeometry(SEG); this.trailPool.bind(tg);
@@ -2992,19 +3406,20 @@ void main() {
 
   // ------------------------------------------------------------------ emission (all particles start on the field)
   sampleV(t) {            // a position across the field, more likely where it moves most
-    for (let k = 0; k < 8; k++) { const v = Math.random() * 2 - 1, [, env] = this.bakedAt(t, v); if (Math.random() < Math.min(1, env * 2.2 + 0.08)) return v; }
-    return Math.random() * 2 - 1;
+    for (let k = 0; k < 8; k++) { const v = particleRandom() * 2 - 1, [, env] = this.bakedAt(t, v); if (particleRandom() < Math.min(1, env * 2.2 + 0.08)) return v; }
+    return particleRandom() * 2 - 1;
   }
   emitStep(t, dt, playing) {          // dt is elapsed music time: nothing is emitted while paused
-    const A = this.A, S = this.sceneDef, ld = at(this.loudS, t), sus = at(A.sustain, t), dec = at(A.decay, t), now = this.shared.uTime.value;
+    const A = this.A, S = this.sceneDef, ld = at(this.loudS, t), sus = at(A.sustain, t), dec = at(A.decay, t), now = t;
     const fr = this.frameAt(t), calm = (this.reduceMotion ? 0.6 : 1) * (this.program ? (this.program.group === '柔和与留白' ? 0.4 : 0.62) : 1);   /* the quiet programs live on space and stillness: fewer bursts and trails */
     // membrane dust: points laid on the field as it is written; together they draw the membrane in particles
-    const nDust = poisson((260 + 640 * ld) * dt);
-    for (let i = 0; i < nDust; i++) this.dotPool.push({ birth: now, s0: t, v0: Math.random() * 2 - 1, life: S.trail * (0.45 + 0.5 * Math.random()), kind: 0, flow: 0.01 * Math.random(), mix: Math.random() * 0.5 });
+    const score=this.arcData, drive=score?at(score.curve,t):1;
+    const nDust = poisson(this.visual.density*(260 + 640 * ld) * dt*(.81+.19*drive));
+    for (let i = 0; i < nDust; i++) this.dotPool.push({ birth: now, s0: t, v0: particleRandom() * 2 - 1, life: S.trail * (0.45 + 0.5 * particleRandom()), kind: 0, flow: 0.01 * particleRandom(), mix: particleRandom() * 0.5 });
     // streamlines: particles that flow back over the field; their lines trace its crests and troughs
     const pz = this.pulseNow ?? 0.5;
-    const nFlow = poisson((25 + 120 * sus + 40 * ld) * dt * calm * (1.5 - 0.8 * pz) * (0.4 + 0.6 * (S.particle.lines ?? 1)));
-    for (let i = 0; i < nFlow; i++) this.trailPool.push({ birth: now, s0: t, v0: this.sampleV(t), life: (3 + 6 * sus + 2 * Math.random()) * (1 - 0.45 * dec) * (1.35 - 0.45 * pz), kind: 0, flow: 0.25 + 0.7 * Math.random(), mix: Math.random() });
+    const nFlow = poisson(this.visual.density*(score?at(score.flow,t)*drive:1)*(25 + 120 * sus + 40 * ld) * dt * calm * (1.5 - 0.8 * pz) * (0.4 + 0.6 * (S.particle.lines ?? 1)));
+    for (let i = 0; i < nFlow; i++) this.trailPool.push({ birth: now, s0: t, v0: this.sampleV(t), life: (3 + 6 * sus + 2 * particleRandom()) * (1 - 0.45 * dec) * (1.35 - 0.45 * pz), kind: 0, flow: 0.25 + 0.7 * particleRandom(), mix: particleRandom() });
     if (!playing) return;
     // onsets: release from the membrane's moving parts; a share carries lines (arcs), the rest is spray
     const f1 = Math.min(Math.round(t * A.fps), A.nFrames - 1), f0 = Math.max(0, Math.round(this.lastEmitT * A.fps) + 1);
@@ -3014,28 +3429,99 @@ void main() {
       if (s > 0.45 && g / A.fps - this.pulses[3] > 0.3) { this.pulses.shift(); this.pulses.push(g / A.fps); }   // a light band runs down the trail only for strong, spaced hits
       // the camera does not react to single hits (no shake, no jolt): the hits live in the particles and the wavefronts
       const dens = { glass: 0.55, tide: 0.7, forge: 0.45, silver: 0.6, ink: 0.55 }[S.id] ?? 1;
-      const busy = Math.min(1, 2.0 / Math.max(0.5, this.onRate[g])) * (1 + 1.6 * Math.max(0, s - 0.5)) * (1 - 0.65 * (this.charge || 0)) * (1 - 0.55 * (this.release || 0)), n = Math.min(1500, Math.round((150 + 1000 * s * (0.5 + this.energy)) * calm * dens * busy * (0.5 + 0.75 * pz))), nT = Math.round(n * (0.2 + 0.15 * pz) * (S.particle.lines ?? 1));   // exaggerated: the hit should throw the membrane apart
+      const busy = Math.min(1, 2.0 / Math.max(0.5, this.onRate[g])) * (1 + 1.6 * Math.max(0, s - 0.5)) * (1 - 0.65 * (this.charge || 0)) * (1 - 0.55 * (this.release || 0)), n = Math.min(1500, Math.round((150 + 1000 * s * (0.5 + this.energy)) * calm * dens * busy * (score?drive*at(score.attack,t):1) * (0.5 + 0.75 * pz))), nT = Math.round(n * (0.2 + 0.15 * pz) * (S.particle.lines ?? 1));   // exaggerated: the hit should throw the membrane apart
       for (let i = 0; i < n; i++) {
         const pick = this.sampleDisk(fr, t); if (!pick) continue;
         const radial = pick.p.clone().sub(fr.p).normalize();
         // up and outward from the antinode, drifting forward with the music (away from the following camera)
-        const vel = fr.up.clone().multiplyScalar((2.0 + 8.5 * s) * (0.35 + Math.random()) * pick.w).addScaledVector(radial, (1.2 + 5.5 * s) * Math.random())
-          .addScaledVector(fr.tan, 0.3 + Math.random() * 1.2).add(new THREE.Vector3(gauss(), gauss() * 0.6, gauss()).multiplyScalar(0.8 + 3.2 * s));   // scattered: a spray in every direction
-        const p = { birth: now + Math.random() * 0.03, life: (2.4 + 2.4 * (1 - s) + (S.style === 1 ? 2.2 : 0)) * (1 - 0.3 * dec), kind: 1, mix: Math.random(), o: pick.p, v: vel };
+        const vel = fr.up.clone().multiplyScalar((2.0 + 8.5 * s) * (0.35 + particleRandom()) * pick.w).addScaledVector(radial, (1.2 + 5.5 * s) * particleRandom())
+          .addScaledVector(fr.tan, 0.3 + particleRandom() * 1.2).add(new THREE.Vector3(gauss(), gauss() * 0.6, gauss()).multiplyScalar(0.8 + 3.2 * s));   // scattered: a spray in every direction
+        const p = { birth: now + particleRandom() * 0.03, life: (2.4 + 2.4 * (1 - s) + (S.style === 1 ? 2.2 : 0)) * (1 - 0.3 * dec), kind: 1, mix: particleRandom(), o: pick.p, v: vel };
         (i < nT ? this.trailPool : this.dotPool).push(p);
       }
     }
   }
   sampleDisk(fr, t) {
     for (let k = 0; k < 6; k++) {
-      const r = Math.sqrt(Math.random()) * 0.97, ph = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(particleRandom()) * 0.97, ph = particleRandom() * Math.PI * 2;
       const [, vms] = this.fieldCPU(t, r, ph + this.sliceAngle(t), t), w = Math.min(1, Math.sqrt(vms) * 1.6 + 0.05);
-      if (Math.random() < w) return { p: this.diskPoint(fr, t, r, ph, 0.05), w: 0.5 + w };
+      if (particleRandom() < w) return { p: this.diskPoint(fr, t, r, ph, 0.05), w: 0.5 + w };
     }
     return null;
   }
+  // Advance only the particle system, never the camera, audio or journey.
+  // Integer sample indices let playback, offline rendering and seeks agree.
+  syncParticles(t){
+    const hz=this.A.fps, end=Math.floor(t*hz+1e-6), pool=this.dotPool;
+    let last=pool.scoreFrame;
+    const reset=last==null||end<last||end-last>hz*.49||pool.calm!==this.reduceMotion;
+    if(!reset&&last===end)return;
+    const saved=[this.energy,this.pulseNow,this.charge,this.release,this.shared.uTime.value,GROUND_Y,P_LAG,particleRandom];
+    const L=this.ringList, drops=this.drops, sections=this.secInfo;
+    if(reset){
+      this.dotPool.clear();this.trailPool.clear();
+      last=Math.max(0,end-Math.ceil(hz*Math.max(17,this.sceneDef.trail)));
+      for(const ins of this.instruments||[]){ins.si=0;ins.oi=0}
+      this.hitS=0;this.hitT=this.hitTP=-99;this.pulses.fill(-99);
+    }
+    let ri=0,di=0,si=1;
+    const begin=last/hz;
+    while(ri<L.length&&L[ri].t<=begin)ri++;
+    while(di<drops.length&&drops[di].t<=begin)di++;
+    while(si<sections.length&&sections[si].t<=begin)si++;
+    try{
+      for(let f=last+1;f<=end;f++){
+        const x=f/hz, prev=(f-1)/hz, fr=this.frameAt(x);
+        particleRandom=mulberry((Math.imul(f,0x9e3779b1)^this.A.nFrames^(this.sceneDef.style<<22))>>>0);
+        this.lastEmitT=prev;this.shared.uTime.value=x;
+        GROUND_Y=fr.p.y-.03;P_LAG=this.clockLag(x);
+        this.energy=at(this.loudS,x);this.pulseNow=at(this.A.pulse,x);
+        const ds=this.dropState(x);this.charge=ds.c;this.release=ds.r;
+        while(di<drops.length&&drops[di].t<=x){
+          const d=drops[di++];P_LAG=this.clockLag(d.t);this.dropBurst(d);P_LAG=this.clockLag(x);
+        }
+        if(ds.c>.02&&ds.d&&x<ds.d.t)this.inhale(x,1/hz,ds.c,fr);
+        while(si<sections.length&&sections[si].t<=x)this.sectionBurst(sections[si++].t);
+        this.emitStep(x,1/hz,true);
+        if(f>end-6*hz){
+          // A separate stream prevents instrument sampling from perturbing a wave.
+          const rng=particleRandom;
+          particleRandom=mulberry(Math.imul(f,0x47d913)^this.A.nFrames);
+          const frame=frameIndex(this.A,x);
+          for(const ins of this.instruments||[]){
+            if(ins instanceof InstrumentBody){ins.L=ins.frame(fr);ins.tickFrame=frame}
+            else if(ins instanceof ChordStrings)ins.tickPose={fr,t:x};
+            else if(ins instanceof BreathRing){
+              ins.c=fr.p.clone().addScaledVector(fr.up,ins.y0);
+              for(let k=0;k<ins.K;k++)ins.a[k]=ins.src.amp[frame*ins.K+k]/ins.src.dispMax;
+            }
+            ins.emit(this,x,prev,frame,x,this.reduceMotion?.5:1,fr);
+            ins.tickFrame=null;ins.tickPose=null;
+          }
+          const laser=this.A.modal.laser;
+          if(laser&&this.laserPts){
+            const n=Math.min(laser.screenX.length-1,Math.floor(x*this.A.modal.rate));
+            const a=laser.screenX[n]*this.laserScale,b=laser.screenY[n]*this.laserScale;
+            this.emitLaserHead(this.diskPoint(fr,x,Math.min(.97,Math.hypot(a,b)),Math.atan2(b,a),.07),fr,x);
+          }
+          particleRandom=rng;
+        }
+        const old=ri;while(ri<L.length&&L[ri].t<=x)ri++;
+        if(ri>old)this.emitWave(x,prev,fr,ri,L,x,this.reduceMotion?.5:1);
+      }
+      pool.scoreFrame=end;pool.calm=this.reduceMotion;
+    }finally{
+      [this.energy,this.pulseNow,this.charge,this.release,this.shared.uTime.value,GROUND_Y,P_LAG,particleRandom]=saved;
+      this.lastEmitT=t;
+    }
+  }
   prefill(t) {          // lay down the dust of the last seconds so a paused or freshly loaded view is complete
     if (!this.A || !this.dotPool) return;
+    if(this.arcData){
+      this.dotPool.scoreFrame=null;
+      this.syncParticles(t);this.shared.uLag.value=this.clockLag(t);
+      this.dotPool.flush();this.trailPool.flush();return;
+    }
     this.dotPool.clear(); this.trailPool.clear();
     const S = this.sceneDef, now = t;
     for (let s = Math.max(0, t - S.trail * 1.2); s < t; s += 1 / 30) {
@@ -3051,12 +3537,22 @@ void main() {
   update(t, dtWall, playing) {
     if (this.A && this.A.live) this.liveUpload(t);
     if (!this.A || !this.world) return;
+    if(this.trans?.manual&&!this._ghost){
+      const tr=this.trans;
+      tr.age+=Math.min(.08,Math.max(0,dtWall));
+      if(tr.age>=tr.dur || (tr.fixed && (this.transTex.image.width!==this.canvas.width || this.transTex.image.height!==this.canvas.height)))this.clearBridge();
+    }
     if (this.journey && !this._ghost) {
       const J = this.journey, kNow = this.chapterAt(t), seek = Math.abs(t - (this._lastT ?? t)) > 1.0;
       let want = kNow;
       if (this.trans) { if (seek || t < this.trans.ts - 0.05 || t - this.trans.ts >= this.trans.dur) { this.trans = null; this._tcInit = false; } else want = this.trans.to; }   // inside a passage the new world is already the current one
-      if (!this.trans && playing && !seek) { const ka = J.cur + 1; if (ka < J.ch.length && kNow === J.cur && t + this.transLead(ka) >= J.ch[ka].t0) { this.beginTransition(ka, t); want = ka; } }
+      if (!this.trans && playing && !seek) { const ka = J.cur + 1; if (ka < J.ch.length && kNow <= ka && t + this.transLead(ka) >= J.ch[ka].t0 && t < J.ch[ka].t0-this.transLead(ka)+this.transDur(ka)) { this.beginTransition(ka, t); want = ka; } }
       if (want !== J.cur) this.enterChapter(want, t);   // a seek or a pause: straight into that chapter's world
+    }
+    if(this.journey&&!this._ghost)this.maintainChapters(t);
+    if(this.arcData && (t<this.lastEmitT-.001 || t>this.lastEmitT+.49)){
+      this._insT=t;this._dropT=t;this._showT=t;
+      for(const ins of this.instruments||[]){ins.si=0;ins.oi=0}
     }
     if (!this._ghost) { this._lastT = t; this._lastPlaying = playing; this._lastDt = dtWall; }
     const A = this.A, S = this.sceneDef, U = this.shared;
@@ -3065,12 +3561,17 @@ void main() {
     if (!this._ghost) this.adapt();
     const fr = this.frameAt(t);
     const ld = at(this.loudS, t), ldSlow = at(this.loudSlow, t), slope = Math.max(0, Math.min(1, at(this.slope, t) * 3));
+    if(this.arcData && (this.dotPool.scoreFrame==null||t<this.lastEmitT-.001||t>this.lastEmitT+.49)){
+      this.syncParticles(t);
+      this.energy=ld;
+    }
     // energy with a rise-rate limit: no sudden full-screen brightness jumps (photosensitivity)
     this.energy += Math.max(-4 * dtWall, Math.min(2.5 * dtWall, ld - this.energy));
-    U.uEnergy.value = this.energy; U.uValence.value = at(A.valence, t);
+    U.uEnergy.value = Math.min(1.25,this.energy*this.visual.drive); U.uValence.value = at(A.valence, t);
     // character of this moment: 1 = carried by a pulse, 0 = carried by flow
     this.pulseNow = at(A.pulse, t);
-    if (this.trailMat) this.trailMat.uniforms.uTrailDt.value = this.trailDt0 * (1.4 - 0.6 * this.pulseNow);   // flowing music draws longer lines
+    if(this.trailMat)this.trailMat.uniforms.uStill.value=this.reduceMotion?1:0;
+    if (this.trailMat) this.trailMat.uniforms.uTrailDt.value = this.trailDt0 * this.visual.tail * (1.4 - 0.6 * this.pulseNow);   // flowing music draws longer lines
     // beat pulse only when the beat is reliable
     // the hit envelope: the strongest recent onset, decaying in ~0.12 s — drives the punch of the whole picture
     this.hitEnv = t >= this.hitT && t - this.hitT < 1.5 ? this.hitS * Math.exp(-(t - this.hitT) * 8) : 0;
@@ -3083,26 +3584,29 @@ void main() {
       const g = fr.p.clone().addScaledVector(fr.up, 0.9); U.uGather.value.set(g.x, g.y, g.z, 0.7 * DS.c);
       const last = this._dropT ?? t; this._dropT = t;
       if (playing && !this._ghost && t > last && t - last < 0.5) for (const d of this.drops || []) if (d.t > last && d.t <= t) {
-        this.dropBurst(d); if (!this.reduceMotion) this._rampT = d.t;
+        if(!this.arcData)this.dropBurst(d); if (!this.reduceMotion) this._rampT = d.t;
         if (this.worldFx && this.worldFx.onDrop) this.worldFx.onDrop(d, t);
       }
-      if (playing && DS.c > 0.02 && DS.d && t < DS.d.t) this.inhale(t, Math.min(0.05, Math.max(0, t - last)), DS.c, fr);
+      if (!this.arcData && playing && DS.c > 0.02 && DS.d && t < DS.d.t) this.inhale(t, Math.min(0.20, Math.max(0, t - last)), DS.c, fr);
       if (this.worldFx) this.worldFx.drop = DS;
     }
-    {   // speed ramp: the strongest hit inside a climax freezes its own explosion — the released particles' clock drops
+    if(this.arcData){
+      P_LAG=this.clockLag(t);U.uLag.value=P_LAG;
+      this.ramp=Math.max(0,Math.min(1,(P_LAG-this.clockLag(t-.001))*1000));
+    }else{   // speed ramp: the strongest hit inside a climax freezes its own explosion — the released particles' clock drops
         // to 12 % for half a second and eases back, while the music, the membrane and the camera run on at full speed
       if (this.hitT !== this._rampHit && this.hitS > 0.78 && this.climax > 0.45 && this.hitT - (this._rampT ?? -99) > 9 && !this.reduceMotion) this._rampT = this.hitT;
       this._rampHit = this.hitT;
       const a = t - (this._rampT ?? -99); let rate = 1;
       if (a >= 0 && a < 1.7) rate = a < 0.1 ? 1 - 0.88 * a / 0.1 : a < 0.6 ? 0.12 : 0.12 + 0.88 * smooth01((a - 0.6) / 1.1);
       const dS = t - (this._rampLast ?? t); this._rampLast = t;
-      if (dS > 0 && dS < 0.1) P_LAG += (1 - rate) * dS;
+      if (dS > 0 && dS < .5) P_LAG += particleLag(a)-particleLag(a-dS);
       this.ramp = 1 - rate; U.uLag.value = P_LAG;
     }
     let beatV = 0;
     if (A.beatReliable) { let lb = -9; for (const b of A.beats) { if (b <= t) lb = b; else break; } beatV = Math.exp(-(t - lb) * 7) * 0.8 * this.pulseNow; }
     U.uBeat.value = this.reduceMotion ? 0 : Math.max(beatV, this.hitEnv * (0.45 + 0.5 * this.pulseNow));   // real songs rarely give a clean beat grid: hits pump instead
-    if (S.bloom) { this.bloom.strength = S.bloom.strength * (0.12 + 0.14 * this.energy); this.bloom.radius = Math.min(S.bloom.radius, 0.22); this.bloom.threshold = Math.max(0.9, S.bloom.threshold); }   // only the brightest highlights glow, faintly: never a veil over the physics   // glow supports the form, never floods it
+    if (S.bloom) { this.bloom.strength = S.bloom.strength * this.visual.glow * (0.12 + 0.14 * this.energy); this.bloom.radius = Math.min(S.bloom.radius, 0.22); this.bloom.threshold = Math.max(0.9, S.bloom.threshold); }   // only the brightest highlights glow, faintly: never a veil over the physics   // glow supports the form, never floods it
     // dynamic range: quiet passages sink into the dark, loud ones open up (energy is rise-rate limited, so no flashes)
     // partial eye adaptation: toward key/L̄, square-rooted so loud still looks brighter than quiet; the eye darkens
     // quickly (≈0.6 s) and recovers slowly (≈2 s); off for ink, whose paper is lit, not luminous
@@ -3117,21 +3621,40 @@ void main() {
       const want = (1 - (S.style === 1 ? 0.04 : 0.22) * (this.charge || 0)) * (1 + 0.03 * (this.release || 0));   // paper is lit, not luminous: ink barely dims
       this._dropExp = (this._dropExp ?? 1) + Math.max(-1.2 * dtWall, Math.min(1.4 * dtWall, want - (this._dropExp ?? 1)));
     }
-    this.renderer.toneMappingExposure = S.exposure * (0.74 + 0.46 * this.energy) * this.eyeAdapt * this._dropExp;
+    this.renderer.toneMappingExposure = S.exposure * this.visual.light * (0.74 + 0.46 * Math.min(1.3,this.energy*this.visual.drive)) * this.eyeAdapt * this._dropExp;
     U.uVisT.value = this.visAt(t); U.uLive.value = 0.72 + 0.6 * this.energy;
     this.updateImpact(t, dtWall, fr, slope);
     this.updateArc(t, dtWall);
 
     const fin = this.updateShow(t, dtWall, playing);
-    this.impact.uniforms.uSat.value *= (1 - 0.42 * (this.charge || 0)) * (1 + 0.22 * (this.release || 0));
+    this.impact.uniforms.uSat.value *= this.visual.sat * (1 - 0.42 * (this.charge || 0)) * (1 + 0.22 * (this.release || 0));
     const rows = this.hRows, i1 = Math.min(rows - 1, Math.ceil(t / ROW_DT) + 1), i0 = fin > 0 ? 0 : Math.max(0, Math.floor((t - (S.style === 4 ? 11 : S.trail * 2.2)) / ROW_DT)), per = (COLS - 1) * 6;
     for (const r of this.ribbons) r.geometry.setDrawRange(i0 * per, Math.max(0, i1 - i0) * per);
-    for (const d of this.disks) { const u = d.material.uniforms; u.uCenter.value.copy(fr.p); u.uBx.value.copy(fr.bin); u.uBy.value.copy(fr.tan).negate(); u.uUp.value.copy(fr.up); u.uTh.value = this.sliceAngle(t); }
+    let diameter=S.width;
+    const tr=this.trans;
+    if(tr && tr.oldDef){
+      const progress=(tr.manual?tr.age:t-tr.ts)/tr.dur;
+      diameter=THREE.MathUtils.lerp(tr.oldDef.width,tr.newWidth,smoother01(progress));
+    }
+    for (const d of this.disks) { const u = d.material.uniforms; u.uRadius.value=.5*diameter; u.uCenter.value.copy(fr.p); u.uBx.value.copy(fr.bin); u.uBy.value.copy(fr.tan).negate(); u.uUp.value.copy(fr.up); u.uTh.value = this.sliceAngle(t); }
 
+    if(this.arcData){
+      this.syncParticles(t);
+    }else{
     if (t < this.lastEmitT - 0.2 || t > this.lastEmitT + 1.5) { this.lastEmitT = t; P_LAG = 0; U.uLag.value = 0; this._rampT = -99; this.prefill(t); if (this.instruments) { for (const ins of this.instruments) { ins.si = 0; ins.oi = 0; } this._insT = t; } }   // after a seek: lay down that moment instead of replaying the gap
-    this.emitStep(t, Math.max(0, Math.min(t - this.lastEmitT, 0.05)), playing);
+    // Split short stalls on the music clock. A seek never queues a long burst.
+    const emitGap=t-this.lastEmitT;
+    if(playing && emitGap>.05 && emitGap<.5){
+      const count=Math.ceil(emitGap*30),step=emitGap/count;
+      for(let j=count-1;j>=0;j--){
+        const atTime=t-j*step;
+        this.emitStep(atTime,step,true);
+        this.lastEmitT=atTime;
+      }
+    }else this.emitStep(t,Math.max(0,Math.min(emitGap,.05)),playing);
     this.lastEmitT = t;
 
+    }
     if (playing && !this._ghost) this.sandStep(t, Math.min(dtWall, 0.05));
     // a grain leaves the surface only where the membrane's acceleration exceeds gravity (Γ = a/g > 1); then it flies
     // a parabola of height ∝ (v² − v_th²)/2g and lands again, several hops a second — on the nodal lines it lies still
@@ -3162,7 +3685,8 @@ void main() {
     this.sky.position.copy(this.camera.position);
     const fwd = new THREE.Vector3(); this.camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
     this.updateVoiceLine(t, dtWall);
-    U.uMoonDir.value.lerp(fwd.setY(0).normalize().multiplyScalar(0.93).add(new THREE.Vector3(0, this.sceneDef.id === 'tide' ? 0.1 : 0.36, 0)).normalize(), 1 - Math.exp(-dtWall * 0.6)).normalize();   // the sea's moon hangs low ahead, so its path of light runs to the camera
+    if(this.sceneDef.moon) fwd.applyAxisAngle(new THREE.Vector3(0,1,0),this.sceneDef.id==="tide" ? .135 : -.23);
+    U.uMoonDir.value.lerp(fwd.setY(0).normalize().multiplyScalar(0.93).add(new THREE.Vector3(0, this.sceneDef.id === 'tide' ? 0.157 : 0.225, 0)).normalize(), this._skyT==null || Math.abs(t-this._skyT)>0.8 ? 1 : 1 - Math.exp(-dtWall * 1.65)).normalize(); this._skyT=t;   // the sea's moon hangs low ahead, so its path of light runs to the camera
   }
 
   updateImpact(t, dtWall, fr, slope) {
@@ -3204,17 +3728,19 @@ void main() {
     setStripPoints(this.laserGeo, this.laserPts, null);
     this.laser.material.uniforms.uAlpha.value = Math.min(1, 0.3 + 1.2 * this.energy);
     // the head of the light thread sheds a few motes into the same particle stream
-    if (t === this._laserT) return; this._laserT = t;
-    const head = this.laserPts[N - 1], now = this.shared.uTime.value;
-    for (let i = 0; i < 2; i++) this.dotPool.push({ birth: now, life: 0.9 + Math.random() * 0.8, kind: 1, mix: 0.9, o: head.clone(),
-      v: fr.up.clone().multiplyScalar(0.3 + Math.random() * 0.5).add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(0.4)) });
+    if (this.arcData || t === this._laserT) return; this._laserT = t;
+    this.emitLaserHead(this.laserPts[N-1],fr,this.shared.uTime.value);
+  }
+  emitLaserHead(head,fr,now){
+    for (let i = 0; i < 2; i++) this.dotPool.push({ birth: now, life: 0.9 + particleRandom() * 0.8, kind: 1, mix: 0.9, o: head.clone(),
+      v: fr.up.clone().multiplyScalar(0.3 + particleRandom() * 0.5).add(new THREE.Vector3(particleRandom() - 0.5, 0, particleRandom() - 0.5).multiplyScalar(0.4)) });
   }
 
   updateInstruments(t, fr, playing) {
     if (!this.instruments) return;
     const A = this.A, now = this.shared.uTime.value, t0 = Math.max(t - 0.05, Math.min(t, this._insT ?? t)); this._insT = t;
     const f = frameIndex(A, t), calm = this.reduceMotion ? 0.5 : 1;
-    for (const ins of this.instruments) { ins.update(t, fr); if (playing && t > t0) ins.emit(this, t, t0, f, now, calm, fr); }
+    for (const ins of this.instruments) { ins.update(t, fr); if (!this.arcData && playing && t > t0) ins.emit(this, t, t0, f, now, calm, fr); }
     this.gates.update(t);
     if (this.scope) this.scope.update(t, fr);
     this.nodal.update(t, fr);
@@ -3222,7 +3748,7 @@ void main() {
     if (this.shells) this.shells.update(t, fr);
     if (this.air) this.air.update(t, fr);
     this.airSpeed = K_FRONT * AIR_RATIO * (this.sceneDef.width / 2) * this.visRate(t);   // world units per second, for the worlds
-    if (this.worldFx) this.worldFx.update(t, Math.max(1e-3, Math.min(0.1, t - (this._wT ?? t) || 1 / 60)), fr); this._wT = t;
+    if (this.worldFx) { const energy=this.energy; try { this.energy=Math.min(1.4,energy*this.visual.env); this.worldFx.update(t, Math.max(1e-3, Math.min(0.1, t - (this._wT ?? t) || 1 / 60)), fr); } finally { this.energy=energy; } } this._wT = t;
     if (!this._ghost) {   // 乐器化身: the band's figures live in the scene itself, outside any one world, and take each world's look
       if (!this.band) this.band = new BandAvatars(this);
       if (this._bandDef !== this.sceneDef) { this._bandDef = this.sceneDef; this.band.restyle(this.sceneDef); }
@@ -3233,15 +3759,18 @@ void main() {
     let lo = 0, hi = L.length; while (lo < hi) { const m = (lo + hi) >> 1; if (L[m].t <= t) lo = m + 1; else hi = m; }
     const tauNow = this.visAt(t);
     for (let k = 0; k < RING_SLOTS; k++) { const r = L[lo - 1 - k]; if (r && tauNow - r.tau < TAU_LIFE) R[k].set(r.t, r.a, r.w, r.tau); else R[k].set(-99, 0, 1, -99); }
-    if (playing && t > t0) {
+    if (!this.arcData && playing && t > t0) this.emitWave(t,t0,fr,lo,L,now,calm);
+  }
+  emitWave(t,t0,fr,lo,L,now,calm){
+    {
       const Rm = this.sceneDef.width / 2;
       for (let i = lo - 1; i >= 0 && L[i].t > t0; i--) {
         const r = L[i], n = Math.round((70 + 520 * r.a) * calm);   // the wavefront scatters a ring of spray outward
         for (let j = 0; j < n; j++) {
-          const ph = Math.random() * 2 * Math.PI, rr = 0.04 + 0.1 * Math.random(), o = this.diskPoint(fr, t, rr, ph, 0.05);
+          const ph = particleRandom() * 2 * Math.PI, rr = 0.04 + 0.1 * particleRandom(), o = this.diskPoint(fr, t, rr, ph, 0.05);
           const radial = fr.bin.clone().multiplyScalar(Math.cos(ph)).addScaledVector(fr.tan, -Math.sin(ph));
-          (j % 4 ? this.dotPool : this.trailPool).push({ birth: now + Math.random() * 0.05, life: 1.4 + Math.random() * 1.4, kind: 1, mix: 0.7 + 0.3 * Math.random(), o,
-            v: radial.multiplyScalar(K_FRONT * this.visRate(t) * Rm * (1.0 + 1.1 * Math.random())).addScaledVector(fr.up, 0.3 + 2.2 * Math.random() * r.a / 0.42) });   // spray rides the front at its speed and fans out past it
+          (j % 4 ? this.dotPool : this.trailPool).push({ birth: now + particleRandom() * 0.05, life: 1.4 + particleRandom() * 1.4, kind: 1, mix: 0.7 + 0.3 * particleRandom(), o,
+            v: radial.multiplyScalar(K_FRONT * this.visRate(t) * Rm * (1.0 + 1.1 * particleRandom())).addScaledVector(fr.up, 0.3 + 2.2 * particleRandom() * r.a / 0.42) });   // spray rides the front at its speed and fans out past it
         }
       }
     }
@@ -3254,13 +3783,15 @@ void main() {
     this.lastP = null; this.onModeChange('free');
   }
   followTrajectory(reset = false) {
-    this.blend = { from: this.camera.position.clone(), look: this.controls.enabled ? this.controls.target.clone() : this.cam.look.clone(), k: 0 };
+    const gaze=this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(this.sceneDef.width).add(this.camera.position);
+    this.blend = { from: this.camera.position.clone(), look: this.controls.enabled ? this.controls.target.clone() : gaze, fov:this._fovRaw||this.camera.fov, k: 0 };
     this.mode = 'follow'; this.controls.enabled = false;
     if (reset) { this.cam.sideS = this.cam.sideS > 0 ? 1 : -1; this.cam.kick = 0; }
     this.onModeChange('follow');
   }
   updateCamera(t, dt, fr, ld, ldSlow, slope) {
     ld = ldSlow;   // the camera follows the loudness of the passage (seconds), never of the beat — a beat-by-beat follow is a pumping shake
+    const resetFlight=!this.cam.init;
     const C = this.cam, S = this.sceneDef.camera, A = this.A, rm = this.reduceMotion ? 0.45 : 1;
     if (this.mode === 'free') {                        // orbit around the playhead, which keeps moving with the music
       if (this.lastP) { const d = fr.p.clone().sub(this.lastP); this.camera.position.add(d); this.controls.target.add(d); }
@@ -3330,27 +3861,40 @@ void main() {
     // a second, faster stage on both springs (a fluid head on the crane): the path is smooth to the second derivative,
     // so no change of shot, gate or turn ever arrives as a jolt in acceleration
     { const w1 = 1.15 * (2.2 + 0.8 * ld) * glide * (1 - lf) + stiff * lf; spring(C.p2, C.v2, C.pos, w1 * 2.6 + 2, dt); spring(C.l2, C.lv2, C.look, 9 + 6 * lf, dt); }
-    let pos = C.p2, look = C.l2;
+    const flight=this.flightEnabled&&!this.reduceMotion?flight172(this,t,dt,fr,resetFlight):null;
+    if(!flight)C.flight172=null;
+    let pos = flight?.pos??C.p2, look = flight?.look??C.l2;
     look = look.clone(); this.frameGuard(pos, look, fr.p, 0.7, 0.88, 0.22);   // and on the aim the springs deliver (a soft knee: it eases in, never snaps)
     if (this.blend) {                                   // ease back onto the trajectory after free looking
       this.blend.k = Math.min(1, this.blend.k + dt / 1.8); const e = this.blend.k * this.blend.k * (3 - 2 * this.blend.k);
-      pos = this.blend.from.clone().lerp(C.p2, e); look = this.blend.look.clone().lerp(C.l2, e);
+      const bridge=this.blend;
+      bridge.start??=bridge.from.clone().sub(fr.p);
+      bridge.gaze??=bridge.look.clone().sub(fr.p);
+      const src=bridge.start,dst=pos.clone().sub(fr.p);
+      const az=Math.atan2(src.x,src.z),diff=Math.atan2(dst.x,dst.z)-az;
+      const old=bridge.turn??0;
+      bridge.turn=old+Math.atan2(Math.sin(diff-old),Math.cos(diff-old));
+      const radius=(1-e)*Math.hypot(src.x,src.z)+e*Math.hypot(dst.x,dst.z);
+      const angle=az+bridge.turn*e;
+      pos=fr.p.clone().add(dst.set(radius*Math.sin(angle),src.y+(dst.y-src.y)*e,radius*Math.cos(angle)));
+      look=bridge.gaze.clone().add(fr.p).lerp(look,e);
       if (this.blend.k >= 1) this.blend = null;
     }
     this.camera.position.copy(pos);
     const sh = 0;   // no camera shake           // a hit shakes the camera a little (none with 稳定观看)
     if (sh > 1e-4) this.camera.position.add(new THREE.Vector3(Math.sin(t * 37.1), Math.sin(t * 41.3 + 1.1), Math.sin(t * 29.7 + 2.3)).multiplyScalar(sh));
     let lookT = look;
-    { const T = this.trans, sty = T && T.sty; if (sty && sty.cam && !this._ghost) {   // a passage that moves the camera: down through the water line, or a look up into the sky
+    { const T = this.trans, sty = T && T.sty; if (!flight && sty && sty.cam && !this._ghost) {   // a passage that moves the camera: down through the water line, or a look up into the sky
       const k = Math.max(0, Math.min(1, (t - T.ts) / T.dur)), b = Math.sin(Math.PI * k) ** 2 * rm;
       if (sty.cam === 'dip') this.camera.position.y -= Math.max(0, this.camera.position.y - GROUND_Y - 0.3) * 0.45 * b;
       else lookT = look.clone().add(new THREE.Vector3(0, b * 0.45 * Math.max(4, this.camera.position.distanceTo(look)), 0)); } }
     this.camera.up.copy(fr.up).lerp(new THREE.Vector3(0, 1, 0), 0.6).normalize();
     this.camera.lookAt(lookT);
-    this.camera.rotateZ(0.05 * Math.exp(-((near / 1.4) ** 2)) * (C.sideS >= 0 ? 1 : -1) * rm + rollF * rm);   // banked turns: the fly-through leans into its curves   // a banked turn through the boundary
+    if(flight)this.camera.rotateZ(flight.bank*(this.blend?smooth01(this.blend.k):1));
+    else this.camera.rotateZ(0.05 * Math.exp(-((near / 1.4) ** 2)) * (C.sideS >= 0 ? 1 : -1) * rm + rollF * rm);   // banked turns: the fly-through leans into its curves   // a banked turn through the boundary
     const fov = S.fov + 14 * ldSlow * rm + 4 * slope * rm + 2 * lift - 4 * reveal + (this._shotFov || 0) * rm - 8 * chg + 13 * dk * rm + dRm * (3 * D.intro + 4 * DS.b * D.build + 2 * D.out) - 3.5 * DS.c * D.verse;
-    C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 1.5));
-    this.camera.fov = C.fov;   // the lens breathes with the loudness only, never snaps on a hit   // a hit snaps the lens in, then it breathes back out
+    if(flight)C.fov=flight.fov;else C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 1.5));
+    this.camera.fov = this.blend?THREE.MathUtils.lerp(this.blend.fov,C.fov,smooth01(this.blend.k)):C.fov;   // the lens breathes with the loudness only, never snaps on a hit   // a hit snaps the lens in, then it breathes back out
     // opening and finale take over the camera; free looking still wins while the stage waits
     const show = this.show;
     if (show) {
@@ -3665,7 +4209,7 @@ void main() { vec2 p = vUv * 16.0; gl_FragColor = vec4(fb(p, 5, 0.0), fb(p, 3, 1
     this._jn = rt; return rt.texture;
   }
   render() {
-    if (this.trans && !this._ghost) this.ghostFrame();   // the outgoing world first, then this one over it
+    if(this.trans && !this._ghost && !this.trans.fixed)this.ghostFrame();   // the outgoing world first, then this one over it
     const cam = this.camera, taa = this.taa, P = cam.projectionMatrix.elements;
     let jx = 0, jy = 0;
     if (taa && taa.enabled) {
@@ -3693,15 +4237,24 @@ void main() { vec2 p = vUv * 16.0; gl_FragColor = vec4(fb(p, 5, 0.0), fb(p, 3, 1
         else { V.uLampC.value.setRGB(1.0, 0.55, 0.22); V.uMoonC.value.setRGB(0.45, 0.5, 0.7).multiplyScalar(0.012); V.uDens.value = 0.018; V.uH.value = 12; V.uY0.value = lvl; V.uLampK.value = 2.2; V.uLampR.value = 1; } } }
     if (this.worldFx && this.worldFx.preRender) this.worldFx.preRender(this.renderer, this.scene, this.camera);
     if (!this._ghost) this.renderSculptMask();
+    // Evaluate per rendered world, including both sides of a transition.
+    const crestAge=this.shared.uTime.value-(this.moment?.t??-100);
+    const crest=smooth01((crestAge+.22)/.32)*(1-smooth01((crestAge-.44)/1.48));
+    this.lens.uniforms.uBurstKnee.value=this.sceneDef.style===1?0:.178*crest;
     this.composer.render();
-    if (this.trans && !this._ghost && this.transU) { const r = this.renderer, ac = r.autoClear; r.autoClear = false; r.setRenderTarget(null); r.render(this.transScene, this.transCam); r.autoClear = ac; }
+    if(this.trans && !this._ghost && this.transU)this.blendWorlds();
     if (taa && taa.enabled) { P[8] -= jx; P[9] -= jy; cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert(); this._vpPrev.copy(this._vp); this._camPrev.copy(cam.position); }
   }
   // ------------------------------------------------------------------ posters, postcards, video
   // render at a set size (in pixels) instead of the window's; null returns to the window
   setFixedSize(W, H) {
     if (W) { if (!this._fixed) this._fixed = { pr: this.renderer.getPixelRatio() }; this._fixed.W = W; this._fixed.H = H; this.renderer.setPixelRatio(1); }
-    else if (this._fixed) { const pr = this._fixed.pr; this._fixed = null; this.renderer.setPixelRatio(pr); }
+    else if (this._fixed) {
+      this.renderer.setPixelRatio(this._fixed.pr); this._fixed = null;
+      this._accRT?.dispose();this._accRT=null;this._accTex?.dispose();this._accTex=null;
+      if(this._acc){this._accAdd.material.uniforms.t.value=null;this._accOut.material.uniforms.t.value=null}
+      this._lastA=0;
+    }
     this.resize();
   }
   maxRenderSize() { const gl = this.renderer.getContext(); return Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_VIEWPORT_DIMS)[0]); }
@@ -3709,7 +4262,7 @@ void main() { vec2 p = vUv * 16.0; gl_FragColor = vec4(fb(p, 5, 0.0), fb(p, 3, 1
   // a different fraction of a pixel (a Halton pattern), and averaged. Edges, fine lines and particles resolve
   // smoothly and the film grain averages away; nothing moves between the samples, so nothing smears.
   // Leaves the result on the canvas and returns it as a PNG.
-  async renderStill(samples = 16) {
+  async renderStill(samples = 16, canvasOnly = false) {
     const r = this.renderer, sz = r.getDrawingBufferSize(new THREE.Vector2()), w = sz.x, h = sz.y, cam = this.camera, P = cam.projectionMatrix.elements;
     if (!this._acc) {
       this._accTex = null;
@@ -3737,7 +4290,7 @@ void main() { vec2 p = vUv * 16.0; gl_FragColor = vec4(fb(p, 5, 0.0), fb(p, 3, 1
       }
     } finally { P[8] = p8; P[9] = p9; cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert(); IU.uGrain.value = grain; r.autoClear = ac; }
     this._accOut.material.uniforms.t.value = this._accRT.texture; r.setRenderTarget(null); this._accOut.render(r);
-    return await this.canvasBlob();
+    if(!canvasOnly)return await this.canvasBlob();
   }
   // the canvas as a PNG, labelled with the colour space its pixels are really in. (Chrome keeps labelling a WebGL
   // canvas Display P3 after it has been switched back to sRGB, so a file written straight from it would open
@@ -3783,42 +4336,58 @@ void main() { vec2 p = vUv * 16.0; gl_FragColor = vec4(fb(p, 5, 0.0), fb(p, 3, 1
     if (this.ultra || this._fixed) return;
     const id = this.sceneDef && this.sceneDef.id, M = (this._qMem ||= {})[id];   // a world seen before starts where it settled
     const mir = this.worldFx && this.worldFx.mirror; if (mir) mir.scale = M ? M.mir : 0.5;
+    if(this.air)this.air.setFrac(M?.air??1);
+    this._stalls=0;this._lastA=0;
     const ns = M ? M.samples : 4;
     for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) if (rt.samples !== ns) { rt.samples = ns; rt.dispose(); if (rt.depthTexture) rt.depthTexture.dispose(); }
     this._ft = null; this._adT = -1.5; this._okT = 0; this._tryT = 0; this._ceil = 0; this._prInit = !M; if (M) this.renderer.setPixelRatio(Math.min(M.pr, this.prCap().max)); this.resize();
   }
   qualityRemember() { const id = this.sceneDef && this.sceneDef.id; if (!id || this.ultra || this._fixed) return; const mir = this.worldFx && this.worldFx.mirror;
-    (this._qMem ||= {})[id] = { pr: this.renderer.getPixelRatio(), samples: this.composer.renderTarget1.samples, mir: mir ? mir.scale : 0.5 }; }
+    (this._qMem ||= {})[id] = { pr: this.renderer.getPixelRatio(), samples: this.composer.renderTarget1.samples, mir: mir ? mir.scale : 0.5, air:this.air?.frac??1 }; }
   adapt() {
-    if (this._fixed) return;   // a poster or a video: its size is set, not adapted
+    if (this._fixed||this.gpuLost||this.idleFrame) {this._lastA=0;return;}   // a poster or a video: its size is set, not adapted
     const now = performance.now(), dt = this._lastA ? Math.min(0.5, (now - this._lastA) / 1000) : 1 / 60; this._lastA = now;
     if (!(dt > 0)) return;
     if (document.hidden) { this._ft = null; return; }
     if (this.trans || this._building) return;   // two worlds drawn for a few beats: not a reason to lower the sharpness
     if (this.ultra) { const mir = this.worldFx && this.worldFx.mirror; if (mir) { mir.scale = 1; mir.cap = 2600; } const { max } = this.prCap(); if (Math.abs(this.renderer.getPixelRatio() - max) > 1e-3) { this.renderer.setPixelRatio(max); this.resize(); } return; }
-    const F = this._ft || (this._ft = { a: new Float32Array(90), n: 0 }); F.a[F.n++ % 90] = dt;
+    const F = this._ft || (this._ft = { a: new Float32Array(90), n: 0 }); F.a[F.n++ % 90] = Math.min(dt,.15);
     this._adT = (this._adT || 0) + dt;
     const { max, min } = this.prCap(); const pr = this.renderer.getPixelRatio(), mir = this.worldFx && this.worldFx.mirror;
     const set = v => { this.renderer.setPixelRatio(v); this.resize(); this._adT = 0; F.n = 0; this.qualityRemember(); };
     if (pr > max * 1.001) { set(max); return; }
     if (this._adT < 1.6 || F.n < 60) return;
-    const m = Array.from(F.a.subarray(0, Math.min(90, F.n))).sort((x, y) => x - y)[Math.min(90, F.n) >> 1];
-    this._fps = m;
-    if (m <= 1 / 52) {   // the way back up: a slow stretch (another app, a hot laptop) must not cost the sharpness for good.
+    // Refresh frame-time statistics at ~5 Hz rather than sorting on every frame.
+    if(F.n%10!==0)return;
+    const sorted=Array.from(F.a.subarray(0,Math.min(90,F.n))).sort((a,b)=>a-b);
+    const m=sorted[sorted.length>>1];
+    this._fps=m;
+    this.p90=sorted[Math.floor(sorted.length*.9)];
+    this._stalls=this.p90>1/32 ? (this._stalls||0)+1 : 0;
+    if (m <= 1 / 52 && this._stalls<5) {   // the way back up: a slow stretch (another app, a hot laptop) must not cost the sharpness for good.
       // After 15 s at a steady 60 the resolution tries one step up; if that costs the frame rate it returns at once and
       // that density becomes this world's ceiling
-      this._okT = m <= 1 / 57 ? (this._okT || 0) + dt : 0;
+      this._okT = m <= 1 / 57 ? (this._okT || 0) + m*10 : 0;
       const cap = Math.min(max, this._ceil || 9);
+      if(this._okT>15 && pr>=cap*.999 && this.p90<.021 && now>(this._retryQuality||0)){
+        this._okT=0;this._retryQuality=now+30000;
+        if(this.air&&this.air.frac<.999)this.air.setFrac(Math.min(1,this.air.frac+.25));
+        else if(this.composer.renderTarget1.samples<4){
+          for(const rt of [this.composer.renderTarget1,this.composer.renderTarget2]){rt.samples=4;rt.dispose();rt.depthTexture?.dispose()}
+        }else if(mir&&mir.scale<.5)mir.scale=Math.min(.5,mir.scale+.1);
+        else if(this._strained){this._strained=false;this.onRecover?.()}
+        this.qualityRemember();F.n=0;return;
+      }
       if (this._okT > 15 && pr < cap * 0.999) { this._okT = 0; this._tryT = now; this._tryFrom = pr; set(Math.min(cap, pr * 1.15)); }
       return;
     }
-    this._okT = 0;
+    this._okT = 0;this._retryQuality=now+20000;
     if (this._tryT && now - this._tryT < 9000) { this._ceil = this._tryFrom; this._tryT = 0; set(this._tryFrom); return; }
     this._tryT = 0;
     const done = () => { this._adT = 0; F.n = 0; this.qualityRemember(); };
-    if (mir && mir.scale > 0.3) { mir.scale = 0.3; done(); }
+    if (mir && mir.scale > 0.3) { mir.scale = Math.max(.3,mir.scale*.75); done(); }
+    else if (this.air && this.air.frac > 0.5) { this.air.setFrac(Math.max(.5,this.air.frac * .75)); done(); }
     else if (this.composer.renderTarget1.samples > 2) { for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) { rt.samples = 2; rt.dispose(); if (rt.depthTexture) rt.depthTexture.dispose(); } done(); }
-    else if (this.air && this.air.frac > 0.5) { this.air.setFrac(this.air.frac * 0.75); done(); }
     else if (pr > min * 1.001) set(Math.max(min, pr * Math.max(0.7, Math.min(0.9, Math.sqrt((1 / 58) / m)))));   // pixels scale with pr²: one step aims straight at 60 fps
     else if (!this._strained) { this._strained = true; done(); if (this.onStrain) this.onStrain(); }   // the last rung: the page around the picture gets lighter
   }
@@ -3833,6 +4402,13 @@ function spring(x, v, target, w, dt) {
   for (let i = 0; i < n; i++) { v.addScaledVector(target.clone().sub(x), w * w * h).multiplyScalar(1 / (1 + 2 * w * h)); x.addScaledVector(v, h); }   // implicit damping: stable
 }
 function smooth01(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+function particleLag(a) {
+  if(a<=0)return 0;
+  if(a<.1)return 4.4*a*a;
+  if(a<.6)return .044+.88*(a-.1);
+  const x=Math.min(1,(a-.6)/1.1);
+  return .484+.968*(x-x*x*x+.5*x*x*x*x);
+}
 function smoother01(x) { x = Math.max(0, Math.min(1, x)); return x * x * x * (x * (6 * x - 15) + 10); }
 function tex(data, w, h, format) {
   const t = new THREE.DataTexture(data, w, h, format, THREE.FloatType);
@@ -3853,5 +4429,6 @@ function smoothArr(arr, a) {
   s = out[n - 1]; for (let i = n - 1; i >= 0; i--) { s += a * (out[i] - s); out[i] = s; } return out;
 }
 function mulberry(seed) { return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function gauss() { return Math.sqrt(-2 * Math.log(Math.random() + 1e-12)) * Math.cos(2 * Math.PI * Math.random()); }
-function poisson(lam) { if (lam <= 0) return 0; if (lam > 30) return Math.max(0, Math.round(lam + Math.sqrt(lam) * gauss())); let k = 0, p = Math.exp(-lam), s = p; const u = Math.random(); while (u > s) { k++; p *= lam / k; s += p; } return k; }
+let particleRandom=Math.random;
+function gauss() { return Math.sqrt(-2 * Math.log(particleRandom() + 1e-12)) * Math.cos(2 * Math.PI * particleRandom()); }
+function poisson(lam) { if (lam <= 0) return 0; if (lam > 30) return Math.max(0, Math.round(lam + Math.sqrt(lam) * gauss())); let k = 0, p = Math.exp(-lam), s = p; const u = particleRandom(); while (u > s) { k++; p *= lam / k; s += p; } return k; }

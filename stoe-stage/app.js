@@ -1,6 +1,7 @@
 // STOE · app shell: loading, transport, scenes, routing between the stage and the data page.
 import { analyse, at, characterName, ANALYSIS_VER } from './audio.js';
 import { renderSong, SONGS } from './songs.js';
+import { mountGallery } from './sculpture.js';
 import { Stage, transStyle } from './stage.js';
 import { SCENES, MAPPING, PROGRAMS } from './scenes.js';
 import { DataView } from './data.js';
@@ -37,6 +38,10 @@ async function loadBuffer(buffer, name, onA = null, look = null) {
   pause(); clearProgram();
   $('loading').hidden = false;
   await st.modelsP;
+  // Drop unused decoded soundtracks before a long analysis allocates its working buffers.
+  if(buffer.duration>=180||buffer.length*buffer.numberOfChannels>=12000000){
+    while(songOrder.length)delete songCache[songOrder.pop()];
+  }
   const A = await analyse(buffer, progress, st.models);
   if (gen !== st.loadGen) return false;
   if (onA) await onA(A);
@@ -134,7 +139,8 @@ const SONG_KEEP = (navigator.deviceMemory && navigator.deviceMemory <= 4) || mat
 const songOrder = [];
 function cacheSong(key, val) {
   songCache[key] = val; const i = songOrder.indexOf(key); if (i >= 0) songOrder.splice(i, 1); songOrder.push(key);
-  while (songOrder.length > SONG_KEEP) delete songCache[songOrder.shift()];   // the newest (the one playing) is last, never evicted
+  const decodedBytes=()=>songOrder.reduce((n,k)=>{const m=songCache[k]?.mix;return n+(m?m.length*m.numberOfChannels*4:0)},0);
+  while (songOrder.length > SONG_KEEP || (songOrder.length>1&&decodedBytes()>(SONG_KEEP===2?48:112)*1048576)) delete songCache[songOrder.shift()];   // the newest (the one playing) is last, never evicted
 }
 const touchSong = key => { const i = songOrder.indexOf(key); if (i >= 0) { songOrder.splice(i, 1); songOrder.push(key); } };
 // the built-in soundtracks and programs are synthesised from a score, so their tempo and every beat are known exactly:
@@ -180,7 +186,7 @@ async function sndSweep() {
 // the next scene; computers every scene that fits the cache budget. Nearest scenes in the list first.
 const PREP_ABORT = new Error('prep-abort');
 const prep = { on: false, id: null };
-const prepIdle = () => !st.playing && !songBusy && !st.busy && !st.live && document.visibilityState === 'visible' && $('loading').hidden && !rec;
+const prepIdle = () => !stage?.gpuLost && !st.playing && !songBusy && !st.busy && !st.live && document.visibilityState === 'visible' && $('loading').hidden && !rec;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function prepareSong(id, key) {
   const song = SONGS[id], chk = () => { if (!prepIdle()) throw PREP_ABORT; };
@@ -372,7 +378,7 @@ function openPrograms() {
   if (st.A) {   // the journey: this song through several worlds, chapter by chapter
     const plan = planJourney(st.A, stage.secInfo, stage.moment, SCENES, journeyMax()), on = !!(st.journey && stage.journey && !st.journey.custom);
     const sec = document.createElement('section'); sec.className = 'pgjour' + (on ? ' on' : '');
-    sec.innerHTML = `<div class="pgj-m"><h3>旅程模式 ${on ? '<em>进行中</em>' : ''}</h3><p>这首歌按段落穿越 ${plan.length} 个世界。每两个世界之间有专属的转场：墨点在空中化成花瓣，镜头从水下穿出水面，沙粒被吸上天变成星……</p>
+    sec.innerHTML = `<div class="pgj-m"><h3>旅程模式 ${on ? '<em>进行中</em>' : ''}</h3><p>这首歌按段落穿越 ${plan.length} 个世界。音乐和镜头连续前行，场景的光色与细节在段落交界处渐次交接。</p>
       <ol class="pgj-route">${plan.map((c, i) => `<li style="--c:#${hexc(c.def.laser || c.def.colA)};flex:${Math.max(1, c.t1 - c.t0)}"><b>${c.def.name}</b><small>${fmt(c.t0)}</small>${i ? `<em class="pgj-tr">${transStyle(plan[i - 1].def.id, c.def.id).name}</em>` : ''}</li>`).join('')}</ol></div>
       <div class="pga-r"><button type="button" class="pgbtn primary" id="pgJourney">${on ? '重新开始旅程' : '开始旅程'}</button></div>`;
     body.appendChild(sec); sec.querySelector('#pgJourney').addEventListener('click', () => { dlg.close(); startJourney(); });
@@ -408,10 +414,118 @@ function openPrograms() {
 // timeline: each world's stretch, the passage into it, and between them a boundary the viewer can drag to decide how
 // long each world lasts. A boundary comes to rest on the music's changes nearby (a section start, a drop), else on a
 // beat; it keeps the passages room (a chapter is never shorter than 6 s). Arrow keys move a focused boundary.
+const knobs=[
+ ['density','粒子密度',35,150],['burst','喷射力度',50,135],['tail','拖尾长度',35,165],['drive','音乐灵敏度',40,150],
+ ['light','环境亮度',65,135],['sat','色彩饱和度',0,135],['glow','辉光强度',0,190],['env','环境响应',0,145]
+];
+const parseLocal=k=>{try{return JSON.parse(store.get(k))}catch{return null}};
+const knobKey='stoe-visual-168';
+function applyVisual(v){
+ for(const [k,,lo,hi] of knobs){
+  const n=Number.isFinite(v?.[k])?Math.max(lo,Math.min(hi,Math.round(v[k]*100))):100;
+  stage.visual[k]=n/100;
+  const el=$('knob-'+k);el.value=n;el.nextElementSibling.textContent=n+'%';
+ }
+ store.set(knobKey,JSON.stringify(stage.visual));
+}
+function setupVisual(){
+ const box=$('visual168');
+ $('knobs168').innerHTML=knobs.map(([k,label,min,max],i)=>
+  (i%4===0?'<h4>'+(i?'光照与色彩':'粒子与音乐')+'</h4>':'')+
+  '<label>'+label+'<input type="range" id="knob-'+k+'" min="'+min+'" max="'+max+'" step="1"><output></output></label>').join('');
+ applyVisual(parseLocal(knobKey));
+ for(const [k] of knobs)$('knob-'+k).oninput=e=>applyVisual({...stage.visual,[k]:+e.target.value/100});
+ $('reset168').onclick=()=>applyVisual(null);
+ $('hide168').onclick=()=>box.close();
+ $('visualBtn').onclick=()=>{if(box.open)box.close();else box.show()};
+ box.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();box.close()}};
+}
+const routeHistory=new Map();
+let audition=null;
+function endAudition(){
+ if(!audition)return;
+ const prior=audition;audition=null;$('return168').hidden=true;
+ if(st.journey!==prior.route)return;
+ pause();seek(prior.pos);
+ if(!$('progDlg').open)openPrograms();
+ requestAnimationFrame(()=>document.querySelector('.pgcus')?.scrollIntoView({block:'start'}));
+}
+async function previewCut(ids,t,dlg){
+ if(songBusy||!st.buffer||st.live)return;
+ const pos=now();ensureCtx().resume();dlg.close();
+ await startJourney(ids.slice());
+ if(!st.journey)return;
+ seek(Math.max(0,t-3));stage.prefill(st.t);
+ audition={route:st.journey,pos,end:Math.min(t+3,st.A.duration-.06)};
+ $('return168').hidden=false;$('return168').onclick=endAudition;
+ await play();
+}
+
 function customSection(dlg) {
-  const max = journeyMax(), on = !!(st.journey && stage.journey && st.journey.custom), T = st.A.duration, MIN = 6;
-  let ids = customIds(); if (on) ids = st.journey.map(c => c.id);
+  const max = journeyMax(), on = !!(st.journey && stage.journey && st.journey.custom), T = st.A.duration, MIN = Math.min(6,T/(max+1));
+  let ids = customIds();
   let plan = [], cuts = [];
+  const key='stoe-route168-'+songKey()+'|'+(st.buffer?.length||0);
+  if(!routeHistory.has(key))routeHistory.set(key,{before:[],after:[]});
+  while(routeHistory.size>12)routeHistory.delete(routeHistory.keys().next().value);
+  const hist=routeHistory.get(key);
+  const snapshot=()=>({ids:ids.slice(),cuts:customCuts(ids.length)?.slice()||null,visual:{...stage.visual}});
+  const remember=(old=previous)=>{
+   hist.before.push(old);if(hist.before.length>48)hist.before.shift();hist.after=[];
+  };
+  let previous=snapshot();
+  function restore(x){
+   ids=x.ids.slice();setCustomIds(ids);setCustomCuts(x.cuts);applyVisual(x.visual);render();
+  }
+  function controls(){
+   previous=snapshot();
+   const bar=document.createElement('div');bar.className='edit168';
+   bar.innerHTML='<button class="pgbtn" id="undo168">撤销</button><button class="pgbtn" id="redo168">重做</button><button class="pgbtn" id="save168">保存本曲方案</button><button class="pgbtn" id="load168">载入方案</button><output aria-live="polite"></output>';
+   const get=id=>bar.querySelector('#'+id),status=bar.querySelector('output');
+   const saved=parseLocal(key);
+   const valid=Array.isArray(saved?.ids)&&saved.ids.length>=2&&saved.ids.every(x=>SCENES.some(y=>y.id===x))&&Array.isArray(saved.cuts)&&saved.cuts.length===saved.ids.length-1&&saved.cuts.every((x,i)=>Number.isFinite(x)&&x>(saved.cuts[i-1]||0)&&x<T);
+   get('load168').disabled=!valid||saved.ids.length>max;
+   get('save168').disabled=ids.length<2;
+   get('undo168').disabled=!hist.before.length;get('redo168').disabled=!hist.after.length;
+   get('undo168').onclick=()=>{hist.after.push(snapshot());restore(hist.before.pop())};
+   get('redo168').onclick=()=>{hist.before.push(snapshot());restore(hist.after.pop())};
+   get('save168').onclick=()=>{
+    const data=JSON.stringify({...snapshot(),cuts:cuts.slice()});
+    store.set(key,data);
+    if(store.get(key)===data){status.textContent='已保存到此浏览器 · 含分界和视觉参数';get('load168').disabled=false}
+    else status.textContent='浏览器未允许本地保存';
+   };
+   get('load168').onclick=()=>{remember(snapshot());restore(parseLocal(key))};
+   status.textContent=valid?(saved.ids.length>max?'本设备可同时载入 '+max+' 个场景':'本曲已有方案 · '+saved.ids.length+' 个场景'):'方案保存在本机，含视觉参数';
+   const host=sec.querySelector('.pgj-m');
+   if(plan.length){
+    const line=document.createElement('div');line.className='assign168';
+    plan.forEach((c,i)=>{
+     const label=document.createElement('label');label.textContent=String(i+1).padStart(2,'0');
+     const pick=document.createElement('select');pick.setAttribute('aria-label','第 '+(i+1)+' 段场景');
+     for(const scene of SCENES){
+      const opt=new Option(scene.name,scene.id);opt.selected=scene.id===ids[i];
+      opt.disabled=scene.id!==ids[i]&&(scene.id===ids[i-1]||scene.id===ids[i+1]);pick.add(opt);
+     }
+     pick.onchange=()=>{remember(snapshot());ids[i]=pick.value;setCustomIds(ids);setCustomCuts(cuts.slice());render()};
+     label.append(pick);line.append(label);
+    });
+    host.append(line);
+   }
+   if(cuts.length){
+    const row=document.createElement('div');row.className='aud168';
+    row.innerHTML='<small>试听前后各 3 秒</small>';
+    cuts.forEach((t,i)=>{
+     const b=document.createElement('button');b.className='pgbtn';b.textContent='▶ '+fmt(t);
+     b.title=plan[i].def.name+' → '+plan[i+1].def.name;
+     b.setAttribute('aria-label','试听 '+b.title+' '+fmt(t));b.disabled=!st.buffer||st.live;
+     b.onclick=()=>previewCut(ids,cuts[i],dlg);row.append(b)
+    });
+    host.append(row);
+   }
+   host.append(bar)
+  }
+
   const sec = document.createElement('section'); sec.className = 'pgjour pgcus' + (on ? ' on' : '');
   const pct = t => `${(100 * t / T).toFixed(3)}%`;
   const replan = () => { plan = ids.length ? planCustom(st.A, stage.secInfo, stage.moment, SCENES, ids, customCuts(ids.length)) : []; cuts = plan.slice(1).map(c => c.t0); };
@@ -429,7 +543,16 @@ function customSection(dlg) {
     g.fillStyle = fg; g.globalAlpha = 0.2; g.beginPath(); g.moveTo(0, h);
     for (let x = 0; x <= w; x++) { const f0 = Math.floor(x / w * A.nFrames), f1 = Math.min(A.nFrames, Math.floor((x + 1) / w * A.nFrames) + 1); let m = 0; for (let f = f0; f < f1; f++) m = Math.max(m, L[f] || 0); g.lineTo(x, h - 1 - m * (h - 3)); }
     g.lineTo(w, h); g.closePath(); g.fill();
-    g.globalAlpha = 0.45; for (const p of snapPoints()) { const x = Math.round(p.t / T * w) + 0.5; g.fillRect(x, p.k.includes('高潮') ? 0 : h * 0.45, 1, p.k.includes('高潮') ? h : h * 0.55); }
+    if(st.buffer){
+      const audio=st.buffer.getChannelData(0);
+      g.fillStyle=fg;g.globalAlpha=.54;
+      for(let x=0;x<w;x++){
+        const a=Math.floor(audio.length*x/w),b=Math.floor(audio.length*(x+1)/w),step=Math.max(1,Math.floor((b-a)/180));
+        let pk=0;for(let j=a;j<b;j+=step)pk=Math.max(pk,Math.abs(audio[j]));
+        const half=Math.max(.55,Math.min(1,pk)*h*.48);g.fillRect(x,h*.5-half,1,half*2);
+      }
+    }
+    g.globalAlpha = 0.8; for (const p of snapPoints()) { const x = Math.round(p.t / T * w) + 0.5; g.fillStyle=p.k.includes('高潮')?'#ffbb57':fg;g.fillRect(x, p.k.includes('高潮') ? 0 : h * 0.45, 1, p.k.includes('高潮') ? h : h * 0.55); }
     g.globalAlpha = 1;
   };
   const snap = (t, k, pxPerS) => {
@@ -442,8 +565,8 @@ function customSection(dlg) {
   };
   const render = () => {
     replan();
-    sec.innerHTML = `<div class="pgj-m"><h3>自定义旅程 ${on ? '<em>进行中</em>' : ''}</h3>
-      <p>按顺序点选 2–${max} 个世界，这首歌会依次穿过它们。再点一次可取消；路线里的 ‹ › 调整先后，拖动分界线决定每个世界停留多久。</p>
+    sec.innerHTML = `<div class="pgj-m"><h3>旅程编辑器 ${on ? '<em>进行中</em>' : ''}</h3>
+      <p>按顺序点选 2–${max} 个世界，这首歌会依次穿过它们。再点一次可取消；路线里的 ‹ › 调整先后，拖动分界线调整时长，下方可逐段换景。金线标记高潮，短线标记段落。</p>
       <div class="pgc-pick">${SCENES.map(s => { const k = ids.indexOf(s.id); return `<button type="button" class="pgchip${k >= 0 ? ' sel' : ''}" data-sid="${s.id}" style="--c:#${hexc(s.laser || s.colA)}" aria-pressed="${k >= 0}" ${k < 0 && ids.length >= max ? 'disabled' : ''}>${k >= 0 ? `<i>${k + 1}</i>` : '<i class="dot"></i>'}${s.name}</button>`; }).join('')}</div>
       ${plan.length ? `<div class="pgc-tl">${plan.map((c, i) => `<div class="pgc-seg" style="--c:#${hexc(c.def.laser || c.def.colA)}"><b>${c.def.name}</b><small></small>${i ? `<em class="pgj-tr">${transStyle(plan[i - 1].def.id, c.def.id).name}</em>` : ''}
           <span class="pgc-mv">${i > 0 ? `<button type="button" data-mv="${i}" data-d="-1" aria-label="${c.def.name}前移">‹</button>` : ''}${i < plan.length - 1 ? `<button type="button" data-mv="${i}" data-d="1" aria-label="${c.def.name}后移">›</button>` : ''}</span></div>`).join('')}
@@ -453,15 +576,21 @@ function customSection(dlg) {
         : '<p class="pgc-empty">还没有选择世界</p>'}</div>
       <div class="pga-r pgc-act"><button type="button" class="pgbtn primary" id="pgCustom" ${ids.length < 2 ? 'disabled' : ''}>${on ? '重新开始' : '开始自定义旅程'}</button>
         <button type="button" class="pgbtn" id="pgCustomClr" ${ids.length ? '' : 'disabled'}>清空</button></div>`;
+    controls();
     sec.querySelectorAll('[data-sid]').forEach(b => b.addEventListener('click', () => { const id = b.dataset.sid, k = ids.indexOf(id);
-      if (k >= 0) ids.splice(k, 1); else if (ids.length < max) ids.push(id); setCustomIds(ids); setCustomCuts(null); render(); }));
-    sec.querySelectorAll('[data-mv]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.mv, j = i + +b.dataset.d; [ids[i], ids[j]] = [ids[j], ids[i]]; setCustomIds(ids); render(); }));
+      remember(); if (k >= 0) ids.splice(k, 1); else if (ids.length < max) ids.push(id); setCustomIds(ids); setCustomCuts(null); render(); }));
+    sec.querySelectorAll('[data-mv]').forEach(b => b.addEventListener('click', () => { remember(); const i = +b.dataset.mv, j = i + +b.dataset.d; [ids[i], ids[j]] = [ids[j], ids[i]]; setCustomIds(ids); render(); }));
     sec.querySelector('#pgCustom').addEventListener('click', () => { if (ids.length < 2) return; dlg.close(); startJourney(ids.slice()); });
-    sec.querySelector('#pgCustomClr').addEventListener('click', () => { ids = []; setCustomIds(ids); setCustomCuts(null); render(); });
-    const au = sec.querySelector('.pgc-auto'); if (au) au.addEventListener('click', () => { setCustomCuts(null); render(); });
+    sec.querySelector('#pgCustomClr').addEventListener('click', () => { remember();ids = []; setCustomIds(ids); setCustomCuts(null); render(); });
+    const au = sec.querySelector('.pgc-auto'); if (au) au.addEventListener('click', () => { remember();setCustomCuts(null); render(); });
     const tl = sec.querySelector('.pgc-tl'); if (!tl) return;
-    const commit = () => { setCustomCuts(cuts.slice()); const f = sec.querySelector('.pgc-foot span'); if (f) f.textContent = '已按你的分界';
-      if (!sec.querySelector('.pgc-auto')) { const b = document.createElement('button'); b.type = 'button'; b.className = 'pgc-auto'; b.textContent = '恢复自动'; b.addEventListener('click', () => { setCustomCuts(null); render(); }); sec.querySelector('.pgc-foot').appendChild(b); } };
+    const commit = () => {
+      remember();setCustomCuts(cuts.slice());previous=snapshot();
+      sec.querySelector('#undo168').disabled=false;sec.querySelector('#redo168').disabled=true;
+      sec.querySelectorAll('.aud168 button').forEach((b,i)=>{b.textContent='▶ '+fmt(cuts[i]);b.setAttribute('aria-label','试听 '+b.title+' '+fmt(cuts[i]))});
+      sec.querySelector('.edit168 output').textContent='分界已调整 · 可保存到本曲方案';
+       const f = sec.querySelector('.pgc-foot span'); if (f) f.textContent = '已按你的分界';
+      if (!sec.querySelector('.pgc-auto')) { const b = document.createElement('button'); b.type = 'button'; b.className = 'pgc-auto'; b.textContent = '恢复自动'; b.addEventListener('click', () => { remember();setCustomCuts(null); render(); }); sec.querySelector('.pgc-foot').appendChild(b); } };
     const tip = (el, r) => { const s = el.querySelector('.pgc-tip'); s.textContent = r.k ? `${fmt(r.t)} · ${r.k}` : fmt(r.t); el.classList.toggle('snap', !!r.k); };
     sec.querySelectorAll('.pgc-cut').forEach(el => { const k = +el.dataset.k;
       el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('drag'); el.focus();
@@ -492,7 +621,9 @@ function finishLoad(A, buffer, name) {
   st.A = A; st.buffer = buffer; st.name = name; st.libId = A._lib || null; setLyrics(null); keepName(name);
   const band = A.tracks ? ` · ${A.tracks.length} 轨` : '';
   $('trackName').textContent = `${name} · ${fmt(A.duration)} · ${Math.round(A.tempo)} BPM${band}`;
+  const still=stage.world&&stage.sceneDef.id!==SCENES[st.scene].id?stage.captureBridge():null;
   stage.load(A); stage.applyScene(SCENES[st.scene]);
+  stage.resumeBridge(still);
   dataView.setAnalysis(A, SCENES[st.scene], name);
   buildVoices(); renderLegend(); updateVoiceBtn();
   $('loading').hidden = true;
@@ -513,7 +644,7 @@ function now() {
 }
 async function play() {
   if (st.live) { stopLive(); return; }
-  if (!st.buffer || st.playing) return;
+  if (!st.buffer || st.playing || stage.gpuLost) return;
   endBow();
   const ctx = ensureCtx(); await ctx.resume();
   if (st.t >= st.A.duration - 0.05) st.t = 0;
@@ -582,13 +713,14 @@ function haptics(t) {
 }
 
 // ---------------------------------------------------------------- timeline
+let scrubTime=null;
 function drawTimeline() {
   const c = $('timeline'), A = st.A; if (!A) return;
   const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
   if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
   const fg = getComputedStyle(document.body).getPropertyValue('--u-fg').trim() || '#fff';
-  const x = t => t / A.duration * w, cur = x(st.playing ? now() : st.t);
+  const x = t => t / A.duration * w, cur = x(scrubTime??(st.playing ? now() : st.t));
   g.globalAlpha = 0.22; g.fillStyle = fg; g.beginPath(); g.moveTo(0, h);
   for (let i = 0; i <= w; i += 2) g.lineTo(i, h - 4 - (h - 10) * at(A.loud, i / w * A.duration));
   g.lineTo(w, h); g.fill();
@@ -603,15 +735,44 @@ function drawTimeline() {
     g.globalAlpha = 0.3; g.beginPath(); g.moveTo((b0 + b1) / 2, 5); g.quadraticCurveTo(((b0 + b1) / 2 + (a0 + a1) / 2) / 2, -3, (a0 + a1) / 2, 5); g.stroke(); }
   if (st.journey) st.journey.forEach((c, i) => { const x0 = x(c.t0), x1 = x(c.t1); g.globalAlpha = i === (stage.journey ? stage.journey.cur : -1) ? 0.95 : 0.45;   // the journey: each chapter's world as a band along the top
     g.fillStyle = '#' + hexc(c.def.laser || c.def.colA); g.fillRect(x0 + 1, 0, Math.max(1, x1 - x0 - 2), 3); });
+  if(stage?.arcData && stage.A===A){
+    g.save();g.lineWidth=1.35;g.strokeStyle=fg;g.globalAlpha=.74;g.beginPath();
+    for(let i=0;i<=w;i+=2)g.lineTo(i,h-4-(h-11)*at(stage.arcData.curve,i/w*A.duration)/1.16);
+    g.stroke();
+    if(stage.moment){
+      const mx=x(stage.moment.t);g.fillStyle=fg;g.globalAlpha=1;
+      g.beginPath();g.moveTo(mx-4,1);g.lineTo(mx+4,1);g.lineTo(mx,7);g.fill();
+    }
+    g.restore();
+  }
   g.fillStyle = fg; g.globalAlpha = 1; g.fillRect(cur - 1, 0, 2, h);
-  $('time').textContent = `${fmt(st.playing ? now() : st.t)} / ${fmt(A.duration)}`;
+  $('time').textContent = `${fmt(scrubTime??(st.playing ? now() : st.t))} / ${fmt(A.duration)}`;
 }
 function bindTimeline() {
-  const c = $('timeline'); let drag = false;
-  const go = e => { const r = c.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * st.A.duration); };
-  c.addEventListener('pointerdown', e => { drag = true; c.setPointerCapture(e.pointerId); go(e); });
-  c.addEventListener('pointermove', e => { if (drag) go(e); });
-  c.addEventListener('pointerup', () => { drag = false; });
+  const c=$('timeline');let drag=null,timer=0;
+  c.style.touchAction='none';
+  function move(e){
+    if(!drag||e.pointerId!==drag.id||st.A!==drag.track)return;
+    const r=c.getBoundingClientRect();
+    scrubTime=Math.max(0,Math.min(1,(e.clientX-r.left)/Math.max(1,r.width)))*st.A.duration;
+    drawTimeline();clearTimeout(timer);
+    timer=setTimeout(()=>{if(drag&&st.A===drag.track&&!st.busy)seek(scrubTime)},105);
+  }
+  function stop(e){
+    if(!drag||drag.id!==e.pointerId)return;
+    if(e.type==='pointerup')move(e);
+    clearTimeout(timer);
+    const was=drag,target=e.type==='pointerup'?scrubTime:was.old;drag=null;scrubTime=null;
+    if(st.A!==was.track||st.busy||st.live)return;
+    seek(target);if(was.resume)play();
+  }
+  c.addEventListener('pointerdown',e=>{
+    if(drag||!st.A||st.live||st.busy||e.button!==0)return;
+    const resume=st.playing;pause();
+    drag={id:e.pointerId,old:st.t,track:st.A,resume};c.setPointerCapture(e.pointerId);move(e);
+  });
+  c.addEventListener('pointermove',move);
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])c.addEventListener(name,stop);
 }
 
 // ---------------------------------------------------------------- scenes & legend
@@ -643,7 +804,7 @@ function setScene(i) {
   st.journey = null; markScene(i); const s = SCENES[i];
   const swap = stage && st.A && st.source === 'scene' && st.songId !== s.id;
   if (swap) loadSceneSong(s.id);                    // the scene brings its own music (applies the scene when loaded)
-  else if (stage) stage.applyScene(s);
+  else if(stage)stage.switchWorld(s);
   if (dataView && st.A) dataView.setScene(s);
   renderLegend(); drawTimeline(); saveLook(); if (sync) sync.poke();
 }
@@ -665,7 +826,7 @@ function renderLegend() {
     <div><dt>律动与流动</dt><dd>每一刻都会测量音乐是靠拍子推动（乐队、舞曲）还是靠线条流动（古典、抒情），左上角实时显示。律动时，鼓点在膜上激起清晰的波前，每一拍在轨迹上立起一道拱门、重拍更高，粒子成簇爆发、线条短促；流动时，波前几乎消失，只剩乐句交界处的高门，流线变长、镜头放慢滑行。</dd></div>
     <div><dt>${layer[2]}</dt><dd>膜上一面小镜子反射的光点轨迹。和谐的音程画出闭合规则的图形，刺耳的音程让它抖动、不闭合。</dd></div>
     <div><dt>人声之线</dt><dd>导入有人声的歌曲时，歌手的旋律会被单独读出来，画成膜面上方一条空中游走的光带：越高的位置是越高的音，越粗的地方是唱得越用力，歌手换气的地方光带断开；颤音、滑音都看得见。光带从膜面右上方写出，向另一侧流走，五秒多后淡去，经过膜面前方时会变成一缕细线，不遮挡膜面。只在你自己的歌曲里出现（场景配乐是纯音乐），右上角「人声之线」开关（或 V 键）随时显示或隐藏，选择会被记住。</dd></div>
-    <div><dt>分享</dt><dd>「分享」菜单：截图（P）；4K 海报（⇧P）把此刻渲染 32 次再叠加，超采样、无噪点，适合打印；段落长卷把每一段的高光时刻按分量定格成不同画幅（高潮 4:3、强段 16:9、相邻的两段安静 4:5 并排），从上到下拼成一张长图，也可打包各段原图；导出视频把整首歌的飞行逐帧渲染成 MP4（含原曲，可选竖屏 9:16 或横屏；旅程模式下每到一个新世界自动浮现章节名），可以直接发朋友圈。全部在本机完成，不会上传。</dd></div>
+    <div><dt>分享</dt><dd>「分享」菜单：截图（P）；4K 海报（⇧P）把此刻渲染 32 次再叠加，超采样、无噪点，适合打印；段落长卷把每一段的高光时刻按分量定格成不同画幅（高潮 4:3、强段 16:9、相邻的两段安静 4:5 并排），从上到下拼成一张长图，也可打包各段原图；视频导出支持整首、高光与自选片段，可调五种画幅、帧率、码率及超采样。开启断点后每 10 秒保存一段，重新打开同一首歌和视觉方案即可继续。全部在本机完成，不会上传。</dd></div>
     <div><dt>镜头</dt><dd>默认沿轨迹前行：持续音时向前舒展，声音增强时升高、后拉、视野展开。拖动（手机单指）环绕、滚轮或双指缩放会暂停跟随；点「沿轨迹前行」镜头会平滑回到轨迹，「复位视角」回到默认机位，「稳定观看」减弱镜头运动，「极致画质」以高于屏幕的分辨率超采样渲染、倒影全分辨率且不再自动降档（需要较强显卡），「纯净画面」（快捷键 H）只留画面、不显示任何文字，按 H、Esc 或右上角 ✕ 退出。「截图」（快捷键 P）把当前画面存成 PNG；「现场录音」用麦克风录下现场最长 90 秒，录完在本机分析，就像导入的音乐一样；「现场实时」用麦克风边听边画：每 1/60 秒的声音一到就被分析（同样的频谱特征与同一套膜面模态的因果积分），舞台只比现场晚约 0.1 秒，不录音、不回放，单次最长 20 分钟。所有亮度变化都有上升速率限制，不会突然闪烁。</dd></div></dl>`;
 }
 
@@ -970,16 +1131,119 @@ function route() {
 }
 
 // ---------------------------------------------------------------- main loop
+// Detach the old renderer's resource listeners while its context is still lost.
+// The CPU-side objects and audio stay alive for the next context.
+function releaseLostResources(s){
+  const resources=new Set();
+  const add=x=>{
+    if(!x||resources.has(x))return;
+    if(Array.isArray(x)){x.forEach(add);return}
+    if(x.isMaterial){
+      resources.add(x);
+      for(const u of Object.values(x.uniforms||{}))if(u?.value?.isTexture)add(u.value);
+      for(const v of Object.values(x))if(v?.isTexture)add(v);
+    }else if(x.isWebGLRenderTarget){resources.add(x);add(x.depthTexture)}
+    else if(x.isTexture||x.isBufferGeometry||x.isInstancedMesh)resources.add(x);
+  };
+  for(const root of [s.scene,s.overlay,s.transScene,s.lightScene]){
+    root?.traverse(o=>{add(o);add(o.geometry);add(o.material)});
+  }
+  const collect=obj=>{
+    for(const v of Object.values(obj||{})){
+      if(Array.isArray(v)){for(const part of v)if(part?.dispose)add(part)}
+      else if(v?.dispose)add(v);
+      if(v?._mesh){add(v._mesh.geometry);add(v._mesh.material)}
+      if(v?.rt?.isWebGLRenderTarget)add(v.rt);
+    }
+  };
+  for(const c of s.journey?.ch||[])collect(c.s?.worldFx);
+  for(const obj of [s.worldFx,s.trans?.old?.worldFx,s.composer,...s.composer.passes,s.composer.copyPass])collect(obj);
+  for(const u of Object.values(s.common||{}))if(u.value?.isTexture)add(u.value);
+  for(const x of [s.lightRT,s.transTex,s.maskRT,s._accRT,s._accTex,s._accAdd?._mesh.geometry,s._accAdd?.material,s._accOut?.material])add(x);
+  for(const r of resources){
+    try{r.dispose();if(r.isTexture&&!r.isRenderTargetTexture)r.needsUpdate=true}
+    catch(e){console.warn('GPU resource release',e)}
+  }
+  s.renderer.renderLists.dispose();
+}
+// Keep the audio clock authoritative. Only idle preview drawing is throttled.
+let activityAt=performance.now(),lastDraw=0,statsAt=0,drawCount=0;
+function wakeStage(){activityAt=performance.now();lastDraw=0}
+function installLifecycle(){
+  const canvas=stage.canvas;
+  for(const event of ['pointerdown','pointermove','wheel','keydown','resize'])window.addEventListener(event,wakeStage,{passive:true});
+  document.addEventListener('visibilitychange',()=>{
+    wakeStage();stage._lastA=0;stage._ft=null;
+    if(!document.hidden&&st.playing&&!st.busy)stage.cam.init=false;
+  });
+  const status=document.createElement('div');status.id='status171';
+  status.style.cssText='margin-top:12px;color:#9cd5ce;font:12px/1.6 system-ui;font-variant-numeric:tabular-nums';
+  $('visual168').append(status);
+  let resume=null,epoch=0;
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault();epoch++;stage.gpuLost=true;
+    resume=st.playing&&!st.live&&!st.busy?st.A:null;
+    if(resume)pause();
+    releaseLostResources(stage);
+    Object.assign(stage.probe,{pbo:null,fence:null,seen:false,logL:null,n:0});
+    alertBox('图形设备暂时断开，正在等待恢复。');
+  });
+  canvas.addEventListener('webglcontextrestored',()=>{
+    const ticket=epoch;
+    const rebuild=async()=>{
+      if(epoch!==ticket||stage.renderer.getContext().isContextLost())return;
+      if(st.busy||stage._building){setTimeout(rebuild,120);return}
+      try{
+        stage.gpuLost=false;
+        stage._lastA=0;stage._ft=null;stage._prInit=true;stage.cam.init=false;
+        stage.setP3(true);stage.resize();wakeStage();
+        if(stage.world&&stage.A){
+          const t=now();stage.clearBridge();stage._tcInit=false;
+          if(stage.journey)stage.enterChapter(stage.chapterAt(t),t);
+          else if(!st.live)stage.prefill(t);
+          stage.update(t,0,false);stage.render();
+        }
+        if(resume&&resume===st.A&&!st.playing&&!st.live){
+          try{await play()}catch{alertBox('画面已恢复，点击播放继续。');return}
+        }
+        alertBox('画面已恢复。');
+      }catch(err){console.warn(err);alertBox('图形恢复失败，请重新打开舞台。')}
+      finally{resume=null}
+    };
+    requestAnimationFrame(rebuild);
+  });
+  stage.onRecover=()=>document.body.classList.remove('lite');
+}
+function drawStatus(ts){
+  if(!$('visual168').open){statsAt=0;return}
+  if(!statsAt){statsAt=ts;drawCount=0}
+  drawCount++;
+  if(ts-statsAt<800)return;
+  const hz=Math.round(drawCount*1000/(ts-statsAt)),n=stage.journey?.ch.filter(c=>c.s).length||1;
+  $('status171').textContent=(stage.idleFrame?'待机':stage.ultra?'极致':'自适应')+' · '+hz+' fps · '+stage.canvas.width+' × '+stage.canvas.height+' · 已载入 '+n+' 景';
+  statsAt=ts;drawCount=0;
+}
+
 let last = performance.now(), lastData = 0; const loadEl = $('loading');
 function frame(ts) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (ts - last) / 1000); last = ts;
-  if (!st.A || st.busy) return;   // a poster, postcards or a video are being rendered: they drive the stage
+  if(stage.gpuLost||document.hidden){last=ts;return}
+  const resting=!st.playing&&!st.live&&!stage.trans&&stage.mode==='follow'&&ts-activityAt>2500;
+  stage.idleFrame=resting;
+  const interval=resting?(stage.show?1000/24:1000/12):0;
+  if(lastDraw&&ts-lastDraw<interval-.75)return;
+  lastDraw=ts;
+  const dt = Math.max(0,Math.min(0.1, (ts - last) / 1000)); last = ts;
+  if ($('studio').open || !st.A || st.busy) return;   // a poster, postcards or a video are being rendered: they drive the stage
   if (!loadEl.hidden && !st.live) return;   // a soundtrack or a journey is being made: the picture holds still under the veil, and the synthesis gets the thread
   let t = now();
+  if(audition){
+   if(st.journey!==audition.route){audition=null;$('return168').hidden=true}
+   else if(t>=audition.end){endAudition();return}
+  }
   if (st.live && t >= st.A.duration - 0.5) { stopLive(); return; }
   if (st.playing && t >= st.A.duration) { finish(); t = st.t; }
-  if (st.view === 'stage' && !st.gpuHold) { stage.update(t, dt, st.playing); stage.render(); drawTimeline(); updateHud(t, ts); updateLyric(t); if (lyrTiming) timingTick(t); if (st.playing) watchSection(t); }
+  if (st.view === 'stage' && !st.gpuHold) { stage.update(t, dt, st.playing); stage.render(); drawStatus(ts); drawTimeline(); updateHud(t, ts); updateLyric(t); if (lyrTiming) timingTick(t); if (st.playing) watchSection(t); }
   if (hapt.on && st.playing) haptics(t);
   if (ts - lastData > 120) { lastData = ts; dataView.tick(t, st.playing); }
 }
@@ -1047,11 +1311,11 @@ async function boot() {
   initLang();                              // 中文 / English (i18n.js); the rest of the page is translated as it appears
   stage = new Stage($('gl'));
   dataView = new DataView($('data'), { getTime: () => (st.playing ? now() : st.t), seek: t => seek(t), togglePlay: () => (st.playing ? pause() : play()), isPlaying: () => st.playing });
-  buildScenes(); buildPrograms();
+  buildScenes(); buildPrograms();setupVisual();installLifecycle();
   const saved = SCENES.findIndex(s => s.id === store.get('stoe-scene'));
   setScene(saved >= 0 ? saved : 0);
   bindTimeline(); updatePlayBtn();
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || store.get('stoe-calm') === '1';
+  const reduce = store.get('stoe-calm')===null?matchMedia('(prefers-reduced-motion: reduce)').matches:store.get('stoe-calm')==='1';
   stage.reduceMotion = reduce; $('calmBtn').setAttribute('aria-pressed', String(reduce));
 
   $('play').addEventListener('click', () => (st.playing ? pause() : play()));
@@ -1063,7 +1327,7 @@ async function boot() {
   $('character').addEventListener('click', () => { const v = $('voices'), open = v.hidden; v.hidden = !open; $('character').setAttribute('aria-expanded', String(open)); });
   $('shotBtn').addEventListener('click', screenshot);
   LY = new Lyrics(stage);
-  exporter = createExporter({ stage, st, $, alertBox, pause, now: () => now(), lyrics: () => (lyr && lyrOn() ? { draw: (g, W, H, t) => LY.draw(g, W, H, t, lyricOpts(W, H, W / 1080, true)) } : null) });
+  exporter = createExporter({ lyricKey:()=>lyrOn()?lyrText:null, stage, st, $, alertBox, pause, now: () => now(), lyrics: () => (lyr && lyrOn() ? { draw: (g, W, H, t) => LY.draw(g, W, H, t, lyricOpts(W, H, W / 1080, true)) } : null) });
   // Keep the share menu within the viewport when toolbar controls wrap.
   const shareMenu = $('shotBtn').closest('details');
   function fitShareMenu() {
@@ -1077,6 +1341,21 @@ async function boot() {
   shareMenu.addEventListener('toggle', fitShareMenu);
   window.addEventListener('resize', fitShareMenu);
   $('posterBtn').addEventListener('click', () => exporter.poster());
+  $('studioBtn').addEventListener('click', () => {
+    if (st.busy || !$('loading').hidden || $('studio').open) return;
+    if (!st.A || st.live || st.A.duration < 3) return alertBox('请先载入至少三秒的非现场曲目。');
+    const playing=st.playing, track=st.A;
+    pause();
+    try {
+      mountGallery(stage, $, st.name, st.t, saveFile, t=>{
+        if(st.A!==track || st.busy || st.live) return;
+        if(t!=null){seek(t);play();}
+        else if(playing) play();
+      });
+    } catch(err) {
+      console.error(err); if(playing)play(); alertBox('无法打开雕塑展厅，请检查显卡或曲目数据。');
+    }
+  });
   $('sculptBtn').addEventListener('click', () => exporter.sculpturePoster());
   $('cardsBtn').addEventListener('click', () => exporter.postcards());
   $('videoBtn').addEventListener('click', () => exporter.video());
@@ -1118,12 +1397,37 @@ async function boot() {
       alertBox(hapt.on ? '触感节拍：已打开 — 手机会随强拍振动（静音模式下部分手机不振动）' : '触感节拍：已关闭'); });
   }
   mediaBind(); syncInit();
-  $('calmBtn').addEventListener('click', () => { const on = $('calmBtn').getAttribute('aria-pressed') !== 'true'; $('calmBtn').setAttribute('aria-pressed', String(on)); stage.reduceMotion = on; store.set('stoe-calm', on ? '1' : '0'); });
+  stage.flightEnabled=store.get('stoe-flight174')!=='0';
+  stage.direct173=store.get('stoe-wave174')==='1';
+  const flightUI=()=>{
+    const on=stage.flightEnabled&&!stage.reduceMotion;
+    $('direct173').setAttribute('aria-pressed',String(on&&stage.direct173));
+    $('direct173').querySelector('small').textContent=on&&stage.direct173?'已开启 · 点击切回原版':'贴盘侧倾 · 大弧绕升';
+    $('flight172').setAttribute('aria-pressed',String(on&&!stage.direct173));
+    $('flight172').querySelector('small').textContent=on&&!stage.direct173?'已开启 · 点击切回原版':'高位俯冲 · 大幅拉升';
+    $('calmBtn').setAttribute('aria-pressed',String(stage.reduceMotion));
+  };
+  function changeCamera(flight,calm){
+    stage.reduceMotion=calm;stage.flightEnabled=flight;stage._shots=null;stage.cam.flight172=null;
+    store.set('stoe-flight174',flight?'1':'0');store.set('stoe-calm',calm?'1':'0');
+    stage.followTrajectory(false);flightUI();
+    alertBox(calm?'稳定观看':flight?(stage.direct173?'逐浪长镜已开启':'电影穿梭已开启'):'已切回原版运镜');
+  }
+  function chooseFlight(direct){
+    const active=stage.flightEnabled&&!stage.reduceMotion&&stage.direct173===direct;
+    stage.direct173=direct;store.set('stoe-wave174',direct?'1':'0');
+    changeCamera(!active,false);
+  }
+  $('direct173').onclick=()=>chooseFlight(true);
+  $('flight172').onclick=()=>chooseFlight(false);
+  $('calmBtn').onclick=()=>changeCamera(stage.flightEnabled,!stage.reduceMotion);
+  flightUI();
   $('legendBtn').addEventListener('click', () => { const open = $('legend').hidden; $('legend').hidden = !open; $('legendBtn').setAttribute('aria-expanded', String(open)); });
   window.addEventListener('keydown', e => {
     if ((e.target.closest && e.target.closest('input,textarea,select,dialog')) || document.querySelector('dialog[open]')) return;   // nothing fires behind an open dialog
     if (e.code === 'Space') { e.preventDefault(); st.playing ? pause() : play(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;   // the browser's own shortcuts (Ctrl/⌘ + P prints, + F finds …) are left alone
+    if (e.code === 'KeyJ' && st.view === 'stage') { if (!e.repeat) $('studioBtn').click(); return; }
     if (e.shiftKey && /^Digit[1-9]$/.test(e.code) && st.view === 'stage') { const i = 9 + Number(e.code.slice(5)); if (i < SCENES.length) { e.preventDefault(); setScene(i); } return; }   // ⇧1, ⇧2 … reach the scenes after the tenth
     else if (e.key === 'ArrowRight' && st.A) seek((st.playing ? now() : st.t) + 5);
     else if (e.key === 'ArrowLeft' && st.A) seek((st.playing ? now() : st.t) - 5);
